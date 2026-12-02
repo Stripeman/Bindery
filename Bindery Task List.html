@@ -1,0 +1,449 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bindery — today</title>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..500&family=Spline+Sans+Mono:wght@400;500&family=Bodoni+Moda:opsz,wght@6..96,600;700&display=swap">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0}
+body{min-height:100vh;padding:44px 20px 60px;background:linear-gradient(180deg,#f7f3ea 0%,#efe8db 100%);font-family:"Newsreader",Georgia,"Iowan Old Style",serif;color:#241f19;display:flex;justify-content:center;align-items:flex-start;-webkit-font-smoothing:antialiased}
+.mono{font-family:"Spline Sans Mono","SF Mono",ui-monospace,monospace}
+.window{width:100%;max-width:640px;background:#fdfbf6;border:1px solid rgba(20,18,15,.09);border-radius:13px;box-shadow:0 24px 50px -22px rgba(20,18,15,.28),0 2px 6px rgba(20,18,15,.06);overflow:hidden}
+.bar{display:flex;align-items:center;gap:14px;height:46px;padding:0 16px;background:rgba(247,243,234,.86);-webkit-backdrop-filter:saturate(140%) blur(12px);backdrop-filter:saturate(140%) blur(12px);border-bottom:1px solid rgba(20,18,15,.08)}
+.bar .title{flex:1;text-align:left;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#8d8475}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;padding:26px 30px 0}
+h1{margin:0;font-family:"Bodoni Moda",Didot,"Times New Roman",serif;font-weight:700;font-size:34px;line-height:1.05;letter-spacing:-.02em;color:#14120f}
+.date{margin-top:5px;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#9c9384}
+.seg{display:flex;gap:5px;padding:3px;background:#efe8db;border-radius:9px}
+.seg button{padding:6px 13px;border:0;border-radius:7px;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;background:transparent;color:#8d8475;cursor:pointer;transition:background 120ms linear,color 120ms linear}
+.seg button[aria-selected="true"]{background:#fdfbf6;color:#241f19;box-shadow:0 1px 2px rgba(20,18,15,.12)}
+.list{padding:14px 30px 0}
+.row{overflow:hidden;max-height:340px;border-bottom:1px solid rgba(20,18,15,.07);animation:in 220ms cubic-bezier(.22,1,.36,1);transition:opacity 260ms cubic-bezier(.22,1,.36,1),transform 260ms cubic-bezier(.22,1,.36,1),max-height 260ms cubic-bezier(.22,1,.36,1),border-color 260ms linear}
+.row.leaving{opacity:0;transform:translateX(10px);max-height:0;border-bottom-color:transparent}
+.row .line{display:flex;align-items:flex-start;gap:13px;padding:12px 2px}
+.row:hover .pen{opacity:.55}
+.box{flex:0 0 auto;margin-top:2px;width:21px;height:21px;display:inline-flex;align-items:center;justify-content:center;border:1.5px solid rgba(20,18,15,.22);background:#fdfbf6;border-radius:6px;cursor:pointer;padding:0;transition:background 120ms linear,border-color 120ms linear}
+.box svg{width:14px;height:14px;color:#a83415;transform:scale(.4) rotate(-18deg);opacity:0;transition:transform 130ms cubic-bezier(.2,.9,.1,1),opacity 90ms linear}
+.box[aria-checked="true"]{border-color:#d1441f;background:#f6dcd1}
+.box[aria-checked="true"] svg{opacity:1;transform:scale(1) rotate(-6deg)}
+.body{flex:1;min-width:0}
+.text{display:block;font-size:17px;line-height:1.45;color:#241f19;cursor:text;word-break:break-word}
+.row.done .text{color:#9c9384;text-decoration:line-through;text-decoration-color:#d1441f;text-decoration-thickness:1.5px}
+.note{display:block;margin-top:3px;font-size:14.5px;font-style:italic;color:#9c9384;cursor:text;white-space:pre-wrap}
+textarea{display:block;width:100%;margin-top:8px;padding:9px 11px;font-family:inherit;font-size:14.5px;font-style:italic;line-height:1.5;color:#4a4339;background:#f7f3ea;border:1px solid rgba(20,18,15,.1);border-radius:8px;outline:none;resize:none;caret-color:#d1441f}
+.pen{flex:0 0 auto;margin-top:3px;width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:0;background:none;border-radius:7px;cursor:pointer;opacity:0;transition:opacity 120ms linear}
+.pen svg{width:15px;height:15px;color:#9c9384}
+.pen.hide{display:none}
+.restore{flex:0 0 auto;margin-top:2px;padding:4px 10px;border:1px solid rgba(20,18,15,.14);border-radius:7px;background:#fdfbf6;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#4a4339;cursor:pointer}
+.empty{padding:34px 4px 26px;text-align:center;font-size:16px;font-style:italic;color:#9c9384}
+.composer{display:flex;align-items:center;gap:12px;margin:6px 30px 0;padding:14px 0 18px}
+.composer .stub{width:21px;height:21px;flex:0 0 auto;border:1.5px dashed rgba(20,18,15,.2);border-radius:6px}
+.composer input{flex:1;min-width:0;padding:4px 0;font-family:inherit;font-size:17px;color:#241f19;background:transparent;border:0;border-bottom:1px solid rgba(20,18,15,.12);outline:none;caret-color:#d1441f}
+.composer input::placeholder{color:#b3ab9c}
+.composer button{padding:9px 16px;border:0;border-radius:8px;background:#d1441f;color:#fdfbf6;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;cursor:pointer;box-shadow:0 1px 2px rgba(168,52,21,.4);transition:background 120ms linear,transform 70ms cubic-bezier(.2,.9,.1,1)}
+.composer button:hover{background:#c03d1b}
+.composer button:active{transform:translateY(1px)}
+.foot{display:flex;align-items:center;gap:12px;padding:12px 30px;background:#f7f3ea;border-top:1px solid rgba(20,18,15,.07);font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;color:#9c9384}
+.foot .fill{flex:1;border-top:1px dashed rgba(20,18,15,.14)}
+.foot button{padding:0;border:0;background:none;font-family:inherit;font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;color:#a83415;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+:focus-visible{outline:2px solid #22406f;outline-offset:2px}
+@keyframes in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.cog{width:26px;height:26px;display:inline-flex;align-items:center;justify-content:center;border:0;background:none;border-radius:7px;cursor:pointer;opacity:.55;transition:opacity 120ms linear,background 120ms linear}
+.cog:hover{opacity:1;background:rgba(20,18,15,.06)}
+.cog svg{width:15px;height:15px;color:#4a4339}
+.panel{padding:18px 30px 20px;background:#f7f3ea;border-bottom:1px solid rgba(20,18,15,.08)}
+.panel h2{margin:0 0 3px;font-family:"Spline Sans Mono",monospace;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:#8d8475;font-weight:500}
+.panel p{margin:0 0 14px;font-size:14.5px;font-style:italic;line-height:1.5;color:#8d8475}
+.panel .acts{display:flex;flex-wrap:wrap;gap:9px}
+.panel button{padding:8px 13px;border:1px solid rgba(20,18,15,.16);border-radius:8px;background:#fdfbf6;font-family:"Spline Sans Mono",monospace;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#241f19;cursor:pointer;transition:background 120ms linear}
+.panel button:hover{background:#fff}
+.panel button.key{background:#d1441f;border-color:#d1441f;color:#fdfbf6}
+.panel .where{margin-top:13px;font-family:"Spline Sans Mono",monospace;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#a49b8c;word-break:break-all}
+.log{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding:4px 0 16px}
+.log label{display:flex;flex-direction:column;gap:5px;font-family:"Spline Sans Mono",monospace;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:#a49b8c}
+.log input,.log select{padding:5px 2px;font-family:"Newsreader",Georgia,serif;font-size:15.5px;color:#241f19;background:transparent;border:0;border-bottom:1px solid rgba(20,18,15,.14);outline:none;caret-color:#d1441f}
+.log input:focus,.log select:focus{border-bottom:1.5px solid #241f19}
+.log .w-name{width:150px}.log .w-val{width:74px}.log .w-date{width:126px}
+.log button{padding:8px 14px;border:0;border-radius:8px;background:#d1441f;color:#fdfbf6;font-family:"Spline Sans Mono",monospace;font-size:10px;letter-spacing:.13em;text-transform:uppercase;cursor:pointer}
+.chart{padding:6px 0 14px}
+.chart svg{display:block;width:100%;height:190px;overflow:visible}
+.chart .lbl{font-family:"Spline Sans Mono",monospace;font-size:9px;letter-spacing:.1em;fill:#a49b8c;text-transform:uppercase}
+.stat{display:flex;gap:26px;padding:2px 0 14px;border-bottom:1px solid rgba(20,18,15,.07)}
+.stat div span{display:block}
+.stat .n{font-family:"Bodoni Moda",Didot,serif;font-weight:700;font-size:30px;line-height:1;color:#14120f}
+.stat .k{margin-top:4px;font-family:"Spline Sans Mono",monospace;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:#a49b8c}
+.sess{display:flex;align-items:center;gap:12px;padding:9px 1px;border-bottom:1px solid rgba(20,18,15,.07);font-size:15.5px}
+.sess .d{font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.08em;color:#a49b8c;width:78px;flex:0 0 auto}
+.sess .v{margin-left:auto;font-family:"Spline Sans Mono",monospace;font-size:13px;color:#241f19}
+.sess .x{border:0;background:none;padding:0 0 0 4px;color:#c3bbaa;cursor:pointer;font-size:15px;line-height:1}
+.sess .x:hover{color:#a83415}
+</style></head>
+<body>
+<main class="window">
+<div class="bar"><span class="title mono" id="barTitle">Bindery</span><button class="cog" id="cog" title="Data & backup"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+<div class="panel" id="panel" hidden>
+<h2>Data &amp; backup</h2>
+<p id="panelNote">Your tasks live in this browser. Link a data file — save it in the same folder as this page — and every change is written straight to it, so the folder is your backup.</p>
+<div class="acts">
+<button class="key" id="linkFile">Link a data file…</button>
+<button id="openFile">Use existing file…</button>
+<button id="exportFile">Save a backup copy</button>
+<button id="importFile">Restore from backup…</button>
+</div>
+<div class="where" id="whereNote"></div>
+</div>
+<input type="file" id="picker" accept="application/json,.json" hidden>
+<div class="head">
+<div><h1 id="viewTitle">Today</h1><div class="date mono" id="dateLabel"></div></div>
+<div class="seg mono" role="tablist"><button id="tabOpen" role="tab" aria-selected="true">To do 00</button><button id="tabLater" role="tab" aria-selected="false">Later 00</button><button id="tabDone" role="tab" aria-selected="false">Completed 00</button><button id="tabProgress" role="tab" aria-selected="false">Progress</button></div>
+</div>
+<div class="list" id="list"></div>
+<div class="composer" id="composer"><span class="stub"></span><input id="draft" placeholder="Add a task…" autocomplete="off"><button id="write" class="mono">Add</button></div>
+<div class="foot mono"><span id="tally"></span><span class="fill"></span><button id="undo" hidden>Undo</button></div>
+</main>
+<template id="tplRow">
+<div class="row"><div class="line">
+<button class="box" role="checkbox" aria-checked="false" title="Mark done"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button>
+<span class="body"><span class="text"></span><span class="note" hidden></span></span>
+<button class="pen" title="Add a note"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/></svg></button>
+<button class="restore mono" hidden>Restore</button>
+</div></div>
+</template>
+<script>
+const KEY = "bindery.entries.v1";
+const WKEY = "bindery.workouts.v1";
+const SEED = [
+  { id: 1, title: "Ring the framer about the Ellis print", note: "He closes at four.", done: false, bucket: "today" },
+  { id: 2, title: "Draft the November invoice", note: "", done: false, bucket: "today" },
+  { id: 3, title: "Chase the surveyor", note: "Third time — call, don't email.", done: false, bucket: "today" },
+  { id: 4, title: "Cut mounts for the two small prints", note: "", done: false, bucket: "today" },
+  { id: 5, title: "Book the spring framing course", note: "", done: false, bucket: "later" },
+];
+const WSEED = (() => {
+  const out = [], today = new Date();
+  const plan = [[13, 60], [11, 62.5], [9, 62.5], [6, 65], [4, 67.5], [2, 70]];
+  plan.forEach(([back, v], n) => {
+    const d = new Date(today); d.setDate(d.getDate() - back);
+    out.push({ id: 100 + n, date: d.toISOString().slice(0, 10), name: "Squat", value: v, unit: "kg" });
+  });
+  return out;
+})();
+let items, workouts, tab = "open", lastStruck = null, noteFor = null, fileHandle = null, series = null;
+try { items = JSON.parse(localStorage.getItem(KEY)) || SEED; } catch (e) { items = SEED; }
+try { workouts = JSON.parse(localStorage.getItem(WKEY)) || WSEED; } catch (e) { workouts = WSEED; }
+items = items.map((i) => ({ bucket: "today", ...i }));
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(items)); localStorage.setItem(WKEY, JSON.stringify(workouts)); } catch (e) {} writeLinkedFile(); };
+
+/* ---------- data file: linked JSON kept beside this page ---------- */
+const FS_OK = typeof window.showSaveFilePicker === "function";
+const payload = () => JSON.stringify({ app: "Bindery", version: 2, saved: new Date().toISOString(), tasks: items, workouts }, null, 2);
+
+function idb() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open("bindery-handles", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("h");
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+async function keepHandle(h) { try { const db = await idb(); db.transaction("h", "readwrite").objectStore("h").put(h, "file"); } catch (e) {} }
+async function recallHandle() {
+  try { const db = await idb(); return await new Promise((res) => { const q = db.transaction("h").objectStore("h").get("file"); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; }
+}
+
+let writing = false;
+async function writeLinkedFile() {
+  if (!fileHandle || writing) return;
+  writing = true;
+  try {
+    const w = await fileHandle.createWritable();
+    await w.write(payload());
+    await w.close();
+    stamp("Saved to " + fileHandle.name + " at " + new Date().toLocaleTimeString());
+  } catch (e) { stamp("Could not write to the linked file — kept in this browser."); }
+  writing = false;
+}
+function stamp(msg) { const w = el("whereNote"); if (w) w.textContent = msg; }
+
+async function linkFile() {
+  try {
+    fileHandle = await window.showSaveFilePicker({ suggestedName: "bindery-tasks.json", types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
+    await keepHandle(fileHandle);
+    await writeLinkedFile();
+  } catch (e) {}
+}
+async function openExisting() {
+  try {
+    const [h] = await window.showOpenFilePicker({ types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
+    fileHandle = h;
+    await keepHandle(h);
+    const text = await (await h.getFile()).text();
+    loadJSON(text);
+    await writeLinkedFile();
+  } catch (e) {}
+}
+function loadJSON(text) {
+  try {
+    const data = JSON.parse(text);
+    const list = Array.isArray(data) ? data : data.tasks;
+    if (!Array.isArray(list)) throw new Error("bad file");
+    items = list.map((i, n) => ({ id: i.id || Date.now() + n, title: String(i.title || ""), note: String(i.note || ""), done: !!i.done, bucket: i.bucket === "later" ? "later" : "today" })).filter((i) => i.title);
+    if (Array.isArray(data.workouts)) {
+      workouts = data.workouts.map((w, n) => ({ id: w.id || Date.now() + n, date: String(w.date || "").slice(0, 10), name: String(w.name || "Session"), value: Number(w.value) || 0, unit: String(w.unit || "") })).filter((w) => w.date);
+    }
+    try { localStorage.setItem(KEY, JSON.stringify(items)); localStorage.setItem(WKEY, JSON.stringify(workouts)); } catch (e) {}
+    render();
+    stamp("Restored " + items.length + " tasks.");
+  } catch (e) { stamp("That file could not be read."); }
+}
+function exportCopy() {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([payload()], { type: "application/json" }));
+  a.download = "bindery-tasks.json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  stamp("Backup copy saved to your downloads.");
+}
+
+async function bootData() {
+  if (!FS_OK) {
+    el("linkFile").hidden = true;
+    el("openFile").hidden = true;
+    el("panelNote").textContent = "This browser can't write files directly, so tasks live in this browser. Save a backup copy into the folder beside this page, and restore it whenever you need.";
+    return;
+  }
+  const h = await recallHandle();
+  if (!h) return stamp("No data file linked yet — tasks are kept in this browser only.");
+  let perm = await h.queryPermission({ mode: "readwrite" });
+  if (perm !== "granted") {
+    stamp("Data file " + h.name + " is linked — open the cog and press “Use existing file…” to reconnect it.");
+    fileHandle = null;
+    return;
+  }
+  fileHandle = h;
+  try { const text = await (await h.getFile()).text(); if (text.trim()) loadJSON(text); } catch (e) {}
+  stamp("Linked to " + h.name + ".");
+}
+
+const el = (id) => document.getElementById(id);
+const fmt = (n) => String(n).padStart(2, "0");
+el("dateLabel").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+el("barTitle").textContent = "Bindery · " + new Date().toLocaleDateString(undefined, { weekday: "long" });
+
+function render() {
+  const today = items.filter((i) => !i.done && i.bucket !== "later");
+  const later = items.filter((i) => !i.done && i.bucket === "later");
+  const done = items.filter((i) => i.done);
+  el("tabOpen").textContent = "To do " + fmt(today.length);
+  el("tabLater").textContent = "Later " + fmt(later.length);
+  el("tabDone").textContent = "Completed " + fmt(done.length);
+  [["tabOpen", "open"], ["tabLater", "later"], ["tabDone", "done"], ["tabProgress", "progress"]].forEach(([id, t]) => el(id).setAttribute("aria-selected", tab === t));
+  el("viewTitle").textContent = tab === "open" ? "Today" : tab === "later" ? "Later" : tab === "done" ? "Completed today" : "Progress";
+  el("composer").style.display = tab === "open" || tab === "later" ? "flex" : "none";
+  el("draft").placeholder = tab === "later" ? "Add something for later…" : "Add a task…";
+  el("tally").textContent = tab === "progress"
+    ? workouts.length + " sessions logged"
+    : today.length + " to do · " + later.length + " later · " + done.length + " completed";
+  el("undo").hidden = tab === "progress" || !(lastStruck && items.some((i) => i.id === lastStruck && i.done));
+
+  const list = el("list");
+  list.textContent = "";
+  if (tab === "progress") return renderProgress(list);
+
+  const shown = tab === "open" ? today : tab === "later" ? later : done;
+  if (!shown.length) {
+    const p = document.createElement("div");
+    p.className = "empty";
+    p.textContent = tab === "open" ? "All clear. Add the next task below." : tab === "later" ? "Nothing waiting. Add something for later below." : "Nothing finished yet today.";
+    list.appendChild(p);
+    return;
+  }
+  for (const item of shown) {
+    const row = el("tplRow").content.firstElementChild.cloneNode(true);
+    if (item.done) row.classList.add("done");
+    const box = row.querySelector(".box"), text = row.querySelector(".text"), note = row.querySelector(".note"), pen = row.querySelector(".pen"), restore = row.querySelector(".restore");
+    box.setAttribute("aria-checked", String(!!item.done));
+    text.textContent = item.title;
+    if (item.note) { note.hidden = false; note.textContent = item.note; pen.classList.add("hide"); }
+    if (item.done) { restore.hidden = false; restore.textContent = "Restore"; restore.onclick = () => undoStrike(item.id); }
+    else if (item.bucket === "later") { restore.hidden = false; restore.textContent = "Do today"; restore.onclick = () => moveBucket(item.id, "today"); }
+    else { restore.hidden = false; restore.textContent = "Later"; restore.onclick = () => moveBucket(item.id, "later"); }
+    box.onclick = () => (item.done ? undoStrike(item.id) : strike(item.id, row));
+    const editNote = () => openNote(item, row);
+    text.onclick = editNote; note.onclick = editNote; pen.onclick = editNote;
+    list.appendChild(row);
+    if (noteFor === item.id) openNote(item, row);
+  }
+}
+
+function moveBucket(id, bucket) {
+  const it = items.find((i) => i.id === id);
+  if (it) it.bucket = bucket;
+  save(); render();
+}
+
+/* ---------- progress: workout log + line graph ---------- */
+const NS = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+const shortDate = (iso) => { const d = new Date(iso + "T12:00"); return d.toLocaleDateString(undefined, { day: "numeric", month: "short" }); };
+
+function renderProgress(list) {
+  const names = [...new Set(workouts.map((w) => w.name))].sort();
+  if (!series || !names.includes(series)) series = names[0] || null;
+
+  const form = document.createElement("div");
+  form.className = "log";
+  form.innerHTML = '<label>Exercise<input class="w-name" id="wName" list="wNames" placeholder="Squat" autocomplete="off"></label>' +
+    '<label>Value<input class="w-val" id="wVal" type="number" step="0.5" placeholder="70"></label>' +
+    '<label>Unit<input class="w-val" id="wUnit" placeholder="kg"></label>' +
+    '<label>Date<input class="w-date" id="wDate" type="date"></label>' +
+    '<button id="wAdd">Log it</button>' +
+    '<datalist id="wNames">' + names.map((n) => '<option value="' + n + '"></option>').join("") + "</datalist>";
+  list.appendChild(form);
+  el("wDate").value = new Date().toISOString().slice(0, 10);
+  el("wUnit").value = (workouts[workouts.length - 1] || {}).unit || "kg";
+  el("wAdd").onclick = logWorkout;
+  form.querySelectorAll("input").forEach((i) => (i.onkeydown = (e) => { if (e.key === "Enter") logWorkout(); }));
+
+  if (!workouts.length) {
+    const p = document.createElement("div");
+    p.className = "empty";
+    p.textContent = "No sessions yet. Log the first one above and the line starts here.";
+    list.appendChild(p);
+    return;
+  }
+
+  if (names.length > 1) {
+    const pick = document.createElement("div");
+    pick.className = "log";
+    pick.style.paddingBottom = "6px";
+    pick.innerHTML = '<label>Tracking<select id="wSeries">' + names.map((n) => '<option' + (n === series ? " selected" : "") + ">" + n + "</option>").join("") + "</select></label>";
+    list.appendChild(pick);
+    el("wSeries").onchange = (e) => { series = e.target.value; render(); };
+  }
+
+  const data = workouts.filter((w) => w.name === series).sort((a, b) => a.date.localeCompare(b.date));
+  const first = data[0], last = data[data.length - 1];
+  const best = data.reduce((m, w) => (w.value > m.value ? w : m), data[0]);
+  const delta = last.value - first.value;
+
+  const stat = document.createElement("div");
+  stat.className = "stat";
+  stat.innerHTML =
+    '<div><span class="n">' + last.value + "</span><span class=\"k\">Latest " + (last.unit || "") + "</span></div>" +
+    '<div><span class="n">' + (delta >= 0 ? "+" : "") + Math.round(delta * 10) / 10 + "</span><span class=\"k\">Change" + (data.length > 1 ? " since " + shortDate(first.date) : "") + "</span></div>" +
+    '<div><span class="n">' + best.value + "</span><span class=\"k\">Best</span></div>" +
+    '<div><span class="n">' + fmt(data.length) + "</span><span class=\"k\">Sessions</span></div>";
+  list.appendChild(stat);
+  list.appendChild(lineChart(data));
+
+  const recent = [...workouts].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+  recent.forEach((w) => {
+    const r = document.createElement("div");
+    r.className = "sess";
+    r.innerHTML = '<span class="d">' + shortDate(w.date) + '</span><span>' + w.name + '</span><span class="v">' + w.value + " " + (w.unit || "") + '</span><button class="x" title="Remove">\u00d7</button>';
+    r.querySelector(".x").onclick = () => { workouts = workouts.filter((x) => x.id !== w.id); save(); render(); };
+    list.appendChild(r);
+  });
+}
+
+function lineChart(data) {
+  const wrap = document.createElement("div");
+  wrap.className = "chart";
+  const W = 580, H = 190, padL = 34, padR = 10, padT = 14, padB = 26;
+  const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none" });
+  const vals = data.map((d) => d.value);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi === lo) { hi = lo + 1; lo = lo - 1; }
+  const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
+  const x = (i) => padL + (data.length === 1 ? (W - padL - padR) / 2 : (i / (data.length - 1)) * (W - padL - padR));
+  const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+
+  for (let g = 0; g <= 3; g++) {
+    const v = lo + ((hi - lo) * g) / 3;
+    svg.appendChild(svgEl("line", { x1: padL, x2: W - padR, y1: y(v), y2: y(v), stroke: "#e0d8c6", "stroke-width": 1, "stroke-dasharray": g === 0 ? "" : "2 4" }));
+    const t = svgEl("text", { x: 0, y: y(v) + 3, class: "lbl" });
+    t.textContent = Math.round(v * 10) / 10;
+    svg.appendChild(t);
+  }
+
+  const pts = data.map((d, i) => x(i) + "," + y(d.value)).join(" ");
+  const area = svgEl("polygon", { points: x(0) + "," + (H - padB) + " " + pts + " " + x(data.length - 1) + "," + (H - padB), fill: "#f6dcd1", opacity: 0.55 });
+  svg.appendChild(area);
+  svg.appendChild(svgEl("polyline", { points: pts, fill: "none", stroke: "#d1441f", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  data.forEach((d, i) => {
+    svg.appendChild(svgEl("circle", { cx: x(i), cy: y(d.value), r: 3.4, fill: "#fdfbf6", stroke: "#a83415", "stroke-width": 1.6 }));
+  });
+  [0, data.length - 1].forEach((i, n) => {
+    if (n === 1 && data.length < 2) return;
+    const t = svgEl("text", { x: x(i), y: H - 8, class: "lbl", "text-anchor": i === 0 ? "start" : "end" });
+    t.textContent = shortDate(data[i].date);
+    svg.appendChild(t);
+  });
+  wrap.appendChild(svg);
+  return wrap;
+}
+
+function logWorkout() {
+  const name = el("wName").value.trim() || series || "Session";
+  const value = parseFloat(el("wVal").value);
+  const date = el("wDate").value || new Date().toISOString().slice(0, 10);
+  if (!isFinite(value)) return el("wVal").focus();
+  workouts.push({ id: Date.now(), date, name, value, unit: el("wUnit").value.trim() });
+  series = name;
+  save(); render();
+}
+
+function openNote(item, row) {
+  noteFor = item.id;
+  const body = row.querySelector(".body");
+  if (body.querySelector("textarea")) return body.querySelector("textarea").focus();
+  row.querySelector(".note").hidden = true;
+  row.querySelector(".pen").classList.add("hide");
+  const ta = document.createElement("textarea");
+  ta.rows = 2; ta.value = item.note || ""; ta.placeholder = "Add a note…";
+  ta.oninput = () => { item.note = ta.value; save(); };
+  ta.onkeydown = (e) => { if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) ta.blur(); };
+  ta.onblur = () => { noteFor = null; render(); };
+  body.appendChild(ta);
+  ta.focus();
+}
+
+function strike(id, row) {
+  row.classList.add("done", "leaving");
+  row.querySelector(".box").setAttribute("aria-checked", "true");
+  window.setTimeout(() => {
+    const it = items.find((i) => i.id === id);
+    if (it) it.done = true;
+    lastStruck = id; noteFor = null; save(); render();
+  }, 280);
+}
+
+function undoStrike(id) {
+  const it = items.find((i) => i.id === id);
+  if (it) it.done = false;
+  if (lastStruck === id) lastStruck = null;
+  save(); render();
+}
+
+function add() {
+  const input = el("draft"), title = input.value.trim();
+  if (!title) return;
+  items.push({ id: Date.now(), title, note: "", done: false, bucket: tab === "later" ? "later" : "today" });
+  input.value = ""; save(); render(); input.focus();
+}
+
+el("write").onclick = add;
+el("draft").onkeydown = (e) => { if (e.key === "Enter") add(); };
+el("tabOpen").onclick = () => { tab = "open"; render(); };
+el("tabLater").onclick = () => { tab = "later"; render(); };
+el("tabDone").onclick = () => { tab = "done"; render(); };
+el("tabProgress").onclick = () => { tab = "progress"; render(); };
+el("undo").onclick = () => undoStrike(lastStruck);
+el("cog").onclick = () => { const p = el("panel"); p.hidden = !p.hidden; };
+el("linkFile").onclick = linkFile;
+el("openFile").onclick = openExisting;
+el("exportFile").onclick = exportCopy;
+el("importFile").onclick = () => el("picker").click();
+el("picker").onchange = async (e) => { const f = e.target.files[0]; if (f) loadJSON(await f.text()); e.target.value = ""; };
+render();
+bootData();
+</script>
+</body></html>
