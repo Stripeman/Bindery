@@ -1,0 +1,217 @@
+// Drives headless Chrome over CDP to exercise Bindery Task List.html end to end.
+// Usage: node tests/browser-test.mjs "Bindery Task List.html" <output-folder-for-screenshots>
+// Needs Node 22+ (built-in WebSocket) and Google Chrome. Uses a throwaway browser profile, so your real data is untouched.
+import { spawn } from "node:child_process";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [, , pagePath, outDir] = process.argv;
+const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const PORT = 9341;
+const profile = mkdtempSync(join(outDir, "prof-"));
+const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "about:blank"], { stdio: "ignore" });
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let results = [], errors = [];
+const check = (name, ok, detail = "") => { results.push({ name, ok: !!ok, detail }); console.log((ok ? "PASS " : "FAIL ") + name + (detail ? "  — " + detail : "")); };
+
+let ws, msgId = 0; const pending = new Map();
+function send(method, params = {}) { const id = ++msgId; ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => pending.set(id, { res, rej })); }
+async function ev(expr) {
+  const r = await send("Runtime.evaluate", { expression: `(async()=>{${expr}})()`, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error("eval failed: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text) + "\n" + expr);
+  return r.result.value;
+}
+async function shot(name) { const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(join(outDir, name + ".png"), Buffer.from(r.data, "base64")); }
+async function load() { await send("Page.navigate", { url: pathToFileURL(pagePath).href }); await wait(900); }
+
+try {
+  let target;
+  for (let i = 0; i < 40 && !target; i++) { try { const l = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); target = l.find((t) => t.type === "page"); } catch (e) {} if (!target) await wait(250); }
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => (ws.onopen = r));
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(JSON.stringify(d.error))) : p.res(d.result); }
+    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
+    if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push(d.params.args.map((a) => a.value ?? a.description).join(" "));
+    if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !/favicon/.test(d.params.entry.url || "")) errors.push("log: " + d.params.entry.text + " " + (d.params.entry.url || ""));
+  };
+  await send("Runtime.enable"); await send("Page.enable"); await send("Log.enable");
+  await send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Berlin" });
+  await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 1000, deviceScaleFactor: 1, mobile: false });
+
+  // 1. fresh start is empty
+  await load();
+  await ev(`localStorage.clear();`); await load();
+  check("fresh start has no demo tasks", await ev(`return items.length===0 && workouts.length===0`));
+  check("empty state message", await ev(`return document.querySelector('.empty')?.textContent`) === "All clear. Add the next task below.");
+  check("only two tabs", await ev(`return document.querySelectorAll('.seg button').length`) === 2);
+  check("bundled fonts load", await ev(`await document.fonts.ready; return ['Newsreader','Bodoni Moda','Spline Sans Mono'].every(f=>document.fonts.check('16px "'+f+'"'))`));
+
+  // 2. add tasks quickly -> unique ids
+  await ev(`for (const t of ['Bench press','Leg day: Squat','Buy groceries','Call mum']) { el('draft').value=t; el('write').click(); } return 1`);
+  check("rapid adds get unique ids", await ev(`return new Set(items.map(i=>i.id)).size===items.length && items.length===4`));
+
+  // 3. edit title
+  await ev(`[...document.querySelectorAll('.text')].find(t=>t.textContent==='Call mum').click(); return 1`);
+  const editing = await ev(`const i=document.querySelector('.row .edit'); if(!i) return false; i.value='Call mum back'; i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); return true`);
+  check("click title edits it", editing && (await ev(`return items.some(i=>i.title==='Call mum back')`)));
+  // Escape cancels
+  await ev(`[...document.querySelectorAll('.text')].find(t=>t.textContent==='Buy groceries').click(); const i=document.querySelector('.row .edit'); i.value='zzz'; i.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); return 1`);
+  check("Escape cancels title edit", await ev(`return items.some(i=>i.title==='Buy groceries') && !items.some(i=>i.title==='zzz')`));
+
+  // 4. note
+  await ev(`const r=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Buy groceries')); r.querySelector('.act[aria-label="Add a note"]').click(); const ta=document.querySelector('.row textarea'); ta.value='Milk, eggs'; ta.dispatchEvent(new Event('input')); ta.dispatchEvent(new FocusEvent('blur')); return 1`);
+  check("note saved", await ev(`return items.find(i=>i.title==='Buy groceries').note==='Milk, eggs' && !!document.querySelector('.note')`));
+
+  // 5. delete + undo restores position
+  const beforeOrder = await ev(`return items.map(i=>i.title).join('|')`);
+  await ev(`const r=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Buy groceries')); r.querySelector('.act[aria-label="Delete"]').click(); return 1`);
+  check("delete removes task", await ev(`return !items.some(i=>i.title==='Buy groceries')`));
+  check("delete shows undo toast", await ev(`return !el('toast').hidden && el('toastMsg').textContent.startsWith('Deleted')`));
+  await ev(`el('toastAct').click(); return 1`);
+  check("undo delete restores same position", (await ev(`return items.map(i=>i.title).join('|')`)) === beforeOrder);
+  check("toast hides after undo", await ev(`return el('toast').hidden`));
+
+  // 6. move to later
+  await ev(`const r=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Call mum back')); r.querySelector('.pill').click(); return 1`);
+  check("move to Later", await ev(`return items.find(i=>i.title==='Call mum back').bucket==='later' && [...document.querySelectorAll('.fold-head')].some(h=>h.textContent.includes('Later'))`));
+  await ev(`[...document.querySelectorAll('.fold-head')].find(h=>h.textContent.includes('Later')).click(); return 1`);
+  check("Later fold opens and remembers", await ev(`return document.querySelectorAll('.fold-body .row').length===1 && JSON.parse(localStorage.getItem('bindery.ui.v1')).later===true`));
+
+  // 7. complete -> done today
+  await ev(`const r=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Bench press')); r.querySelector('.box').click(); return 1`);
+  await wait(450);
+  check("complete sets doneAt today (local)", await ev(`const i=items.find(i=>i.title==='Bench press'); return i.done && i.doneAt===localISO()`));
+  check("Done today fold shows count", await ev(`return [...document.querySelectorAll('.fold-head')].some(h=>h.textContent.includes('Done today') && h.textContent.includes('01'))`));
+  check("no log prompt without known exercise", await ev(`return !document.querySelector('.prompt')`));
+
+  // 8. reorder by keyboard and by drag
+  await ev(`el('draft').value='Third'; el('write').click(); return 1`);
+  const order0 = await ev(`return [...document.querySelectorAll('.rows > .row .text')].map(t=>t.textContent).join('|')`);
+  await ev(`document.querySelectorAll('.rows > .row .grip')[2].dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',bubbles:true})); return 1`);
+  const order1 = await ev(`return [...document.querySelectorAll('.rows > .row .text')].map(t=>t.textContent).join('|')`);
+  check("arrow key on grip reorders", order1 !== order0 && order1.split("|")[1] === order0.split("|")[2], order0 + " -> " + order1);
+  const pos = await ev(`const g=document.querySelectorAll('.rows > .row .grip'); const rows=document.querySelectorAll('.rows > .row'); const a=g[2].getBoundingClientRect(); const b=rows[0].getBoundingClientRect(); return {x:a.x+a.width/2,y:a.y+a.height/2,ty:b.y+4}`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pos.x, y: pos.y });
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pos.x, y: pos.y, button: "left", clickCount: 1 });
+  for (let k = 1; k <= 6; k++) await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pos.x, y: pos.y + (pos.ty - pos.y) * (k / 6), button: "left", buttons: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pos.x, y: pos.ty, button: "left", clickCount: 1 });
+  await wait(100);
+  const order2 = await ev(`return [...document.querySelectorAll('.rows > .row .text')].map(t=>t.textContent).join('|')`);
+  check("drag grip reorders and persists", order2.split("|")[0] === order1.split("|")[2] && (await ev(`return items.filter(i=>!i.done&&i.bucket==='today').map(i=>i.title).join('|')`)) === order2, order1 + " -> " + order2);
+
+  // 9. workout prompt after ticking a workout task
+  await ev(`workouts.push({id:uid(),date:addDays(localISO(),-3),name:'Squat',value:70,unit:'kg'}); save(); render(); return 1`);
+  await ev(`const r=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Leg day: Squat')); r.querySelector('.box').click(); return 1`);
+  await wait(450);
+  check("ticking a workout task offers to log it", await ev(`const p=document.querySelector('.prompt'); return !!p && p.textContent.includes('Squat') && p.querySelector('input[type=number]').value==='70'`));
+  await ev(`document.querySelector('.prompt .step[aria-label=Increase]').click(); return 1`);
+  check("+ steps by 2.5 for kg", await ev(`return document.querySelector('.prompt input[type=number]').value==='72.5'`));
+  await shot("01-today-prompt");
+  await ev(`document.querySelector('.prompt .btn').click(); return 1`);
+  check("prompt logs the session", await ev(`return workouts.length===2 && workouts[1].value===72.5 && workouts[1].date===localISO()`));
+  check("new best is announced", await ev(`return el('toastMsg').textContent.startsWith('New best · Squat 72.5 kg')`));
+
+  // 10. repeating task picker
+  await ev(`const r=[...document.querySelectorAll('.rows > .row')].find(r=>r.textContent.includes('Third')); r.querySelector('.act[aria-label=Repeat]').click(); return 1`);
+  check("repeat picker opens", await ev(`return !!document.querySelector('.picker')`));
+  await ev(`[...document.querySelectorAll('.picker button')].find(b=>b.textContent==='Mo').click(); return 1`);
+  await ev(`[...document.querySelectorAll('.picker button')].find(b=>b.textContent==='Th').click(); return 1`);
+  check("repeat days saved", await ev(`return JSON.stringify(items.find(i=>i.title==='Third').repeat)==='[1,4]'`));
+  await shot("02-today-repeat-picker");
+  await ev(`[...document.querySelectorAll('.picker button')].find(b=>b.textContent==='Done').click(); return 1`);
+  check("repeat label shown", await ev(`return [...document.querySelectorAll('.meta')].some(m=>m.textContent.includes('Mon · Thu'))`));
+  await ev(`for (const h of document.querySelectorAll('.fold-head[aria-expanded=false]')) h.click(); return 1`);
+  await ev(`for (const h of document.querySelectorAll('.fold-head[aria-expanded=false]')) h.click(); return 1`);
+  await shot("03-today-full");
+
+  // 11. rollover + earlier + duplicate-id file
+  const file = JSON.stringify({ app: "Bindery", version: 1, tasks: [
+    { id: 5, title: "Dup A", done: false }, { id: 5, title: "Dup B", done: false },
+    { id: 7, title: "Stretch", done: true, doneAt: "2026-01-01", repeat: [0, 1, 2, 3, 4, 5, 6] },
+    { id: 8, title: "Old finished", done: true },
+    { id: 9, title: "Gym <b>x</b>", done: false, bucket: "later" } ],
+    workouts: [{ id: 1, date: "2026-11-01", name: "Bench", value: 50, unit: "kg" }, { id: 1, date: "2026-11-20", name: "Bench", value: 55, unit: "kg", sets: 3, reps: 5 }, { id: 2, date: "bad", name: "x", value: 1 }] });
+  await ev(`loadJSON(${JSON.stringify(file)}); return 1`);
+  check("duplicate task ids made unique on load", await ev(`return new Set(items.map(i=>i.id)).size===items.length && items.filter(i=>i.title.startsWith('Dup')).length===2`));
+  check("duplicate workout ids made unique, bad rows dropped", await ev(`return workouts.length===2 && workouts[0].id!==workouts[1].id`));
+  check("repeating task reopens on a new due day", await ev(`const s=items.find(i=>i.title==='Stretch'); return !s.done && s.doneAt===null`));
+  await ev(`ui.earlier=true; render(); return 1`);
+  check("undated finished task goes to Earlier", await ev(`return [...document.querySelectorAll('.fold.nested .text')].some(t=>t.textContent==='Old finished')`));
+  check("task titles are not HTML-injected", await ev(`return !document.querySelector('.text b') && [...document.querySelectorAll('.text')].some(t=>t.textContent==='Gym <b>x</b>')`));
+
+  // 12. progress tab
+  await ev(`el('tabProgress').click(); return 1`);
+  check("form opens prefilled with last entry", await ev(`el('tabProgress').click(); return el('wName').value==='Bench' && el('wVal').value==='55'`));
+  check("progress shows exercise chips", await ev(`return document.querySelectorAll('.chip').length===1`));
+  check("week line under title", await ev(`return el('dateLabel').textContent.length>0`), await ev(`return el('dateLabel').textContent`));
+  await ev(`document.querySelector('.chip').click(); return 1`);
+  check("chip fills last values", await ev(`return el('wName').value==='Bench' && el('wVal').value==='55' && el('wUnit').value==='kg'`));
+  await ev(`document.querySelector('.log-more .linkish').click(); return 1`);
+  check("sets × reps fields toggle on", await ev(`return document.querySelectorAll('.log .w-sm').length===2 && el('wVal').value==='55'`));
+  await ev(`const [s,r]=document.querySelectorAll('.log .w-sm'); s.value='3'; s.dispatchEvent(new Event('input')); r.value='5'; r.dispatchEvent(new Event('input')); document.querySelector('.log .step[aria-label=Increase]').click(); el('wAdd').click(); return 1`);
+  check("quick log with sets×reps", await ev(`const w=workouts[workouts.length-1]; return w.name==='Bench' && w.value===57.5 && w.sets===3 && w.reps===5 && w.date===localISO()`));
+  check("PB marker shown", await ev(`return !!document.querySelector('.pb')`));
+  await ev(`document.querySelector('.log input[type=text], .log .w-name').value='bench'; const n=el('wName'); n.value='bench'; n.dispatchEvent(new Event('input')); el('wVal').value='40'; el('wVal').dispatchEvent(new Event('input')); el('wAdd').click(); return 1`);
+  check("exercise name matched case-insensitively", await ev(`return exerciseNames().filter(n=>n.toLowerCase()==='bench').length===1`));
+  check("chart spaces points by date", await ev(`const c=[...document.querySelectorAll('.chart .g-dot')].map(c=>+c.getAttribute('cx')); const r=(c[1]-c[0])/(c[2]-c[1]); const exp=19/((Date.parse(localISO())-Date.parse('2026-11-20'))/864e5); return c.length===3 && Math.abs(r-exp)<0.02`));
+  check("chart plots each day's best", await ev(`const ys=[...document.querySelectorAll('.chart .g-dot')].map(c=>+c.getAttribute('cy')); return ys[2]<ys[1]`));
+  await ev(`document.querySelectorAll('.chart .g-hit')[1].dispatchEvent(new MouseEvent('click',{bubbles:true})); return 1`);
+  check("tapping a point shows its value", await ev(`return (document.querySelector('.g-sel')||{}).textContent?.startsWith('55 kg · 3×5')`));
+  await shot("04-progress");
+  // edit a session
+  await ev(`document.querySelector('.sess').click(); return 1`);
+  check("session editor opens", await ev(`return !!document.querySelector('.sess-edit')`));
+  await ev(`const e=document.querySelector('.sess-edit'); const v=e.querySelector('.w-val'); v.value='41'; e.querySelector('.btn:not(.ghost)').click(); return 1`);
+  check("session edit saves", await ev(`return workouts.some(w=>w.value===41) && !workouts.some(w=>w.value===40)`));
+  await ev(`document.querySelector('.sess').click(); [...document.querySelectorAll('.sess-edit .btn')].find(b=>b.textContent==='Delete').click(); return 1`);
+  check("session delete with undo", await ev(`const n=workouts.length; el('toastAct').click(); return workouts.length===n+1`));
+
+  // 13. local date helper vs UTC
+  check("local date is not UTC date (Berlin 00:30)", await ev(`const d=new Date(2026,11,3,0,30); return localISO(d)==='2026-12-03' && d.toISOString().slice(0,10)==='2026-12-02'`));
+
+  // 14. linked-file writes never drop a change
+  const fileOk = await ev(`
+    let content='', writes=0;
+    fileHandle={ name:'mock.json', createWritable: async()=>{ let buf=''; return { write: async(s)=>{ await new Promise(r=>setTimeout(r,60)); buf=s; }, close: async()=>{ content=buf; writes++; } }; } };
+    items.push({id:uid(),title:'first change',note:'',done:false,bucket:'today',doneAt:null,repeat:null});
+    const p1=writeLinkedFile();
+    await new Promise(r=>setTimeout(r,20));
+    items.push({id:uid(),title:'second change mid-write',note:'',done:false,bucket:'today',doneAt:null,repeat:null});
+    const p2=writeLinkedFile();
+    await Promise.all([p1,p2]); await new Promise(r=>setTimeout(r,50));
+    fileHandle=null;
+    return JSON.parse(content).tasks.some(t=>t.title==='second change mid-write') && writes===2;`);
+  check("change made during a file write is still saved", fileOk);
+
+  // 15. dark mode + phone layout screenshots, touch tray
+  await ev(`el('tabToday').click(); return 1`);
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await wait(150); await shot("05-today-dark");
+  check("dark theme applies", await ev(`return getComputedStyle(document.querySelector('.window')).backgroundColor`) === "rgb(34, 30, 26)");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }, { name: "hover", value: "none" }, { name: "pointer", value: "coarse" }] });
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  await load();
+  check("touch: actions hidden until ⋯ tapped", await ev(`return getComputedStyle(document.querySelector('.rows .acts')).display==='none' && getComputedStyle(document.querySelector('.more')).display!=='none'`));
+  await ev(`document.querySelector('.rows .more').click(); return 1`);
+  check("touch: ⋯ opens the action tray", await ev(`return getComputedStyle(document.querySelector('.row.tray .acts')).display==='flex'`));
+  check("phone: no horizontal scroll", await ev(`return document.documentElement.scrollWidth<=window.innerWidth`));
+  await shot("06-phone-today");
+  await ev(`el('tabProgress').click(); return 1`);
+  check("phone progress: no horizontal scroll", await ev(`return document.documentElement.scrollWidth<=window.innerWidth`));
+  await shot("07-phone-progress");
+  await ev(`localStorage.clear(); return 1`);
+} catch (e) {
+  check("harness", false, e.message);
+} finally {
+  check("no console errors or exceptions", errors.length === 0, errors.join(" | "));
+  const failed = results.filter((r) => !r.ok).length;
+  console.log(`\n${results.length - failed}/${results.length} passed`);
+  try { ws?.close(); } catch (e) {}
+  chrome.kill();
+  process.exitCode = failed ? 1 : 0;
+}
