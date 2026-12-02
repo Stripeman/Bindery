@@ -47,7 +47,7 @@ try {
   await ev(`localStorage.clear();`); await load();
   check("fresh start has no demo tasks", await ev(`return items.length===0 && workouts.length===0`));
   check("empty state message", await ev(`return document.querySelector('.empty')?.textContent`) === "All clear. Add the next task below.");
-  check("only two tabs", await ev(`return document.querySelectorAll('.seg button').length`) === 2);
+  check("only two tabs", await ev(`return document.querySelectorAll('.head .seg button').length`) === 2);
   check("bundled fonts load", await ev(`await document.fonts.ready; return ['Newsreader','Bodoni Moda','Spline Sans Mono'].every(f=>document.fonts.check('16px "'+f+'"'))`));
 
   // 2. add tasks quickly -> unique ids
@@ -169,6 +169,79 @@ try {
   check("session edit saves", await ev(`return workouts.some(w=>w.value===41) && !workouts.some(w=>w.value===40)`));
   await ev(`document.querySelector('.sess').click(); [...document.querySelectorAll('.sess-edit .btn')].find(b=>b.textContent==='Delete').click(); return 1`);
   check("session delete with undo", await ev(`const n=workouts.length; el('toastAct').click(); return workouts.length===n+1`));
+
+  // 12b. chip × asks first: rename, merge into an existing exercise, or delete (with undo)
+  await ev(`workouts.push({id:uid(),date:localISO(),name:'Push Ups',value:20,unit:''},{id:uid(),date:addDays(localISO(),-1),name:'Push Ups',value:18,unit:''},{id:uid(),date:addDays(localISO(),-2),name:'Pushups',value:15,unit:''}); save(); render(); return 1`);
+  check("each chip has a ×", await ev(`return document.querySelectorAll('.chip-wrap .chip-x').length===3`));
+  await ev(`[...document.querySelectorAll('.chip-x')].find(x=>x.title==='Rename or remove Push Ups').click(); return 1`);
+  check("× opens a confirm panel and deletes nothing", await ev(`return !!document.querySelector('.expanel') && workouts.filter(w=>w.name==='Push Ups').length===2 && el('exName').value==='Push Ups'`));
+  await ev(`el('exCancel').click(); return 1`);
+  check("Cancel closes the panel, nothing changed", await ev(`return !document.querySelector('.expanel') && workouts.filter(w=>w.name==='Push Ups').length===2`));
+  await ev(`[...document.querySelectorAll('.chip-x')].find(x=>x.title==='Rename or remove Push Ups').click(); const i=el('exName'); i.value='pushups'; i.dispatchEvent(new Event('input')); return 1`);
+  check("typing an existing name offers a merge", await ev(`return el('exRename').textContent==='Merge into Pushups' && !el('exRename').disabled`));
+  await ev(`el('exRename').click(); return 1`);
+  check("merge moves entries to the existing exercise", await ev(`return !workouts.some(w=>w.name==='Push Ups') && workouts.filter(w=>w.name==='Pushups').length===3 && document.querySelectorAll('.chip').length===2 && el('toastMsg').textContent==='Merged · Push Ups → Pushups'`));
+  await ev(`el('toastAct').click(); return 1`);
+  check("undo merge restores the original", await ev(`return workouts.filter(w=>w.name==='Push Ups').length===2 && workouts.filter(w=>w.name==='Pushups').length===1`));
+  await ev(`[...document.querySelectorAll('.chip-x')].find(x=>x.title==='Rename or remove Push Ups').click(); const i=el('exName'); i.value='Press Ups'; i.dispatchEvent(new Event('input')); el('exRename').click(); return 1`);
+  check("plain rename", await ev(`return workouts.filter(w=>w.name==='Press Ups').length===2 && el('toastMsg').textContent==='Renamed · Push Ups → Press Ups'`));
+  await ev(`[...document.querySelectorAll('.chip-x')].find(x=>x.title==='Rename or remove Press Ups').click(); el('exDelete').click(); return 1`);
+  check("explicit Delete removes with undo offered", await ev(`return !workouts.some(w=>w.name==='Press Ups') && el('toastMsg').textContent==='Removed · Press Ups (2 entries)'`));
+  await ev(`[...document.querySelectorAll('.chip-x')].find(x=>x.title==='Rename or remove Pushups').click(); el('exDelete').click(); return 1`);
+  check("Cancel sits next to Log it", await ev(`const c=el('wCancel'); return !!c && c.nextElementSibling===el('wAdd')`));
+  await ev(`el('wCancel').click(); return 1`);
+  check("Cancel clears the form and it stays clear", await ev(`return el('wName').value==='' && el('wVal').value==='' && document.activeElement===el('wName')`));
+  await ev(`document.querySelector('.chip').click(); return 1`);
+  check("chip refills after Cancel", await ev(`return el('wName').value==='Bench' && el('wVal').value!==''`));
+
+  // 12c. theme and accent selector under the cog
+  await ev(`el('cog').click(); return 1`);
+  check("cog shows theme and colour options", await ev(`return !el('panel').hidden && document.querySelectorAll('#themeSeg button').length===3 && document.querySelectorAll('#swatches .swatch').length===5`));
+  await ev(`document.querySelector('#themeSeg [data-v=light]').click(); return 1`);
+  check("Light theme forced", await ev(`return document.documentElement.dataset.theme==='light' && getComputedStyle(document.querySelector('.window')).backgroundColor==='rgb(253, 251, 246)'`));
+  await ev(`document.querySelector('#themeSeg [data-v=dark]').click(); return 1`);
+  check("Dark theme forced", await ev(`return document.documentElement.dataset.theme==='dark' && getComputedStyle(document.querySelector('.window')).backgroundColor==='rgb(34, 30, 26)'`));
+  await ev(`[...document.querySelectorAll('.swatch')].find(b=>b.title==='Indigo').click(); return 1`);
+  check("background picker has 5 options", await ev(`return document.querySelectorAll('#bgSwatches .swatch').length===5`));
+  await ev(`[...document.querySelectorAll('#bgSwatches .swatch')].find(b=>b.title==='Stone').click(); return 1`);
+  check("background colour applies and is remembered", await ev(`return getComputedStyle(document.querySelector('.window')).backgroundColor==='rgb(28, 32, 38)' && JSON.parse(localStorage.getItem('bindery.ui.v1')).bg==='stone'`));
+  check("accent colour applies and is remembered", await ev(`const ui=JSON.parse(localStorage.getItem('bindery.ui.v1')); return getComputedStyle(el('wAdd')).backgroundColor==='rgb(116, 143, 252)' && ui.accent==='indigo' && ui.theme==='dark'`));
+  await shot("08-settings-dark-indigo");
+  await ev(`document.querySelector('#themeSeg [data-v=auto]').click(); document.querySelector('#swatches .swatch').click(); document.querySelector('#bgSwatches .swatch').click(); el('cog').click(); return 1`);
+  check("Auto removes the forced theme", await ev(`return !document.documentElement.dataset.theme`));
+
+  // 12d. calendar: Today tab opens it; pick a day; plan a task; past day shows history
+  await ev(`el('tabToday').click(); return 1`);
+  check("first tap on Today switches tab, no calendar", await ev(`return !document.querySelector('.cal')`));
+  await ev(`el('tabToday').click(); return 1`);
+  check("second tap opens calendar with year picker", await ev(`return !!document.querySelector('.cal') && !!document.querySelector('.cal select') && document.querySelector('.cal-day.today')!==null`));
+  await ev(`const s=document.querySelector('.cal select'); s.value='2027'; s.dispatchEvent(new Event('change')); return 1`);
+  check("year picker changes the shown year", await ev(`return document.querySelector('.cal select').value==='2027' && !document.querySelector('.cal-day.today')`));
+  await ev(`[...document.querySelectorAll('.cal-foot .linkish')].find(b=>b.textContent==='Today').click(); el('tabToday').click(); return 1`);
+  const tmr = await ev(`return addDays(localISO(),1)`);
+  await ev(`document.querySelector('.cal-day[aria-label="'+longDate(addDays(localISO(),1))+'"]').click(); return 1`);
+  check("picking a day shows that day", await ev(`return viewDay===addDays(localISO(),1) && el('viewTitle').textContent==='Tomorrow' && !!el('backToday') && !document.querySelector('.cal')`));
+  await ev(`el('draft').value='Dentist'; el('write').click(); return 1`);
+  check("task added on a future day is planned for it", await ev(`const t=items.find(i=>i.title==='Dentist'); return t.date===addDays(localISO(),1) && [...document.querySelectorAll('.rows .text')].some(x=>x.textContent==='Dentist')`));
+  await ev(`el('backToday').click(); return 1`);
+  check("planned task is not on Today; counted as upcoming", await ev(`return viewDay===localISO() && ![...document.querySelectorAll('.text')].some(x=>x.textContent==='Dentist') && el('tally').textContent.includes('1 upcoming')`));
+  await ev(`el('tabToday').click(); return 1`);
+  check("planned day has a dot in the calendar", await ev(`return !!document.querySelector('.cal-day[aria-label="'+longDate(addDays(localISO(),1))+'"] .dot:not(.hist)')`));
+  await ev(`goDay('2026-11-20'); return 1`);
+  check("past day shows what was logged", await ev(`return el('composer').style.display==='none' && [...document.querySelectorAll('.sess.static')].some(r=>r.textContent.includes('Bench'))`));
+  await shot("09-calendar-past-day");
+  await ev(`goDay(localISO()); return 1`);
+  // task date picker in edit mode
+  await ev(`[...document.querySelectorAll('.text')].find(t=>t.textContent==='Dup A').click(); return 1`);
+  check("edit mode shows a date picker", await ev(`return !!document.querySelector('.editbox input[type=date]') && !!document.querySelector('.editbox .edit')`));
+  await ev(`const d=document.querySelector('.editbox input[type=date]'); d.value=addDays(localISO(),-2); d.dispatchEvent(new Event('change')); [...document.querySelectorAll('.editbox .btn')].find(b=>b.textContent==='Done').click(); return 1`);
+  check("past date shows as overdue on Today", await ev(`return [...document.querySelectorAll('.meta.late')].some(m=>m.textContent.startsWith('Overdue'))`));
+  await ev(`[...document.querySelectorAll('.text')].find(t=>t.textContent==='Dup A').click(); const d=document.querySelector('.editbox input[type=date]'); d.value=addDays(localISO(),5); d.dispatchEvent(new Event('change')); d.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true})); return 1`);
+  check("future date moves task off Today", await ev(`return items.find(i=>i.title==='Dup A').date===addDays(localISO(),5) && ![...document.querySelectorAll('.text')].some(t=>t.textContent==='Dup A')`));
+  await ev(`const r=document.querySelector('.rows > .row'); r.querySelector('.act[aria-label="Set a date"]').click(); return 1`);
+  check("calendar action opens edit with date focused", await ev(`return document.activeElement && document.activeElement.type==='date'`));
+  await ev(`[...document.querySelectorAll('.editbox .linkish')].find(b=>b.textContent==='No date').click(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); return 1`);
+  await shot("10-today-after-dates");
 
   // 13. local date helper vs UTC
   check("local date is not UTC date (Berlin 00:30)", await ev(`const d=new Date(2026,11,3,0,30); return localISO(d)==='2026-12-03' && d.toISOString().slice(0,10)==='2026-12-02'`));
