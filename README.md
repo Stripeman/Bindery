@@ -1,0 +1,59 @@
+# Bindery
+
+A clean, simple task list and workout progress tracker that lives in **one HTML file**. There's nothing to install, no account to create and no server: open the file in a browser and start adding tasks.
+
+## Getting started
+
+1. Download [`Bindery Task List.html`](Bindery%20Task%20List.html).
+2. Open it in your browser (double-click it).
+3. Type a task and press **Enter**.
+
+Fonts are built into the file, so it looks the same offline.
+
+## What it does
+
+### Today
+- **Add, tick off, edit and delete tasks.** Click a task's title to edit it. Deleting or completing a task shows a short **Undo** message.
+- **Notes.** Add a note to any task.
+- **Later.** Move a task out of today's list into a folded *Later* section.
+- **Dates.** Give a task a date when editing it. A task with a past date stays on today's list marked *Overdue*; a task with a future date waits for its day.
+- **Repeating tasks.** Set a task to repeat daily or on chosen weekdays. Once ticked off, it comes back on its next day.
+- **Reorder.** Drag the handle on the left of a task, or focus it and use the arrow keys.
+- **Calendar.** Tap the **Today** tab again (or the big title) to open a month calendar with a year picker. Pick a future day to plan tasks for it, or a past day to see what you finished and logged.
+- **Done today / Earlier.** Finished tasks fold away under *Done today*; older ones move to *Earlier*.
+
+### Progress
+- **Log a workout** with an exercise name, a value (weight, reps, distance…), a unit and a date. **Sets × reps** fields are optional.
+- **Quick logging.** Tap an exercise chip to fill in your last entry, adjust with **−/+**, then press **Log it**.
+- **Tick a workout task to log it.** If a task's title contains an exercise you've logged before (for example *"Leg day: Squat"*), ticking it offers a single line to log the session.
+- **Chart and stats.** Each exercise shows its latest value, change, best value and a chart spaced by date. Tap a point to see its value. New personal bests are marked **PB**.
+- **Fix mistakes.** Click a logged entry to edit or delete it. The **×** on an exercise chip lets you rename it, merge it into another exercise (handy for typos like *Push Ups* vs *Pushups*) or delete it, and nothing is deleted without confirmation.
+- **Weekly summary.** Sessions this week and your week streak are shown under the title.
+
+### Appearance
+Under the ⚙ button: **Auto / Light / Dark** theme, five accent colours and five background colours. Works on phones too: tap **⋯** on a task for its actions.
+
+## Where your data is kept
+
+Your tasks and workouts are stored **in your browser** on your own device. Nothing is sent anywhere.
+
+Because browser storage can be cleared, use the ⚙ button to keep a copy:
+
+- **Link a data file…** (Chrome and Edge): pick a `.json` file, for example next to the HTML file, and every change is saved to it automatically. Next time, use **Use existing file…** to reconnect.
+- **Save a backup copy / Restore from backup…** (any browser): download a `.json` backup and load it back later.
+
+## Tests
+
+`tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile, so your own data isn't touched.
+
+Requirements: Node.js 22 or newer and Google Chrome.
+
+```bash
+node tests/browser-test.mjs "Bindery Task List.html" <folder-for-screenshots>
+```
+
+The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It expects Chrome at `C:/Program Files/Google/Chrome/Application/chrome.exe`; change the `CHROME` constant at the top of the script for other locations.
+
+## Fonts
+
+Newsreader, Bodoni Moda and Spline Sans Mono, embedded in the HTML file. All three are licensed under the [SIL Open Font License](https://openfontlicense.org).
