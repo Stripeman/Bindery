@@ -661,7 +661,7 @@ function doRender() {
     el("dateLabel").innerHTML = esc(longDate(V)) + (isToday ? "" : '<button class="linkish" id="backToday">Back to today</button>');
     if (!isToday) el("backToday").onclick = () => goDay(today);
   } else el("dateLabel").textContent = weekLine();
-  el("barTitle").textContent = "Bindery · " + new Date().toLocaleDateString(undefined, { weekday: "long" });
+  el("barTitle").textContent = "Bindery · " + new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
   el("composer").style.display = tab === "today" && !past ? "flex" : "none";
   el("draft").placeholder = isToday ? "Add a task…" : "Add a task for " + dayDate(V, true) + "…";
   el("tally").textContent = tab === "progress"
