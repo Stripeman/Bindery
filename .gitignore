@@ -1,0 +1,4 @@
+# Local data and working files that are not part of the app
+bindery-tasks.json
+del/
+reports/
