@@ -2,6 +2,11 @@
 
 A clean, simple task list and workout progress tracker that lives in **one HTML file**. There's nothing to install, no account to create and no server: open the file in a browser and start adding tasks.
 
+<p>
+  <img src="docs/today.png" alt="Today view: a task list with repeating tasks and row actions" width="420">
+  <img src="docs/progress.png" alt="Progress view: exercise chips, quick-log form, stats, chart and recent entries" width="300">
+</p>
+
 ## Getting started
 
 1. Download [`Bindery Task List.html`](Bindery%20Task%20List.html).
