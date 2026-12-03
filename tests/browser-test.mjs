@@ -279,6 +279,7 @@ try {
   check("hovering the icon shows credits and license", await ev(`const p=el('creditPop'); return getComputedStyle(p).visibility==='visible' && p.textContent.includes('Terry Remsik') && p.textContent.includes('MIT License') && p.querySelector('a').href==='https://github.com/Stripeman/TaskList'`));
   check("credits card stays inside the window", await ev(`const p=el('creditPop').getBoundingClientRect(), w=document.querySelector('.window').getBoundingClientRect(); return p.left>=w.left && p.right<=w.right && p.top>=w.top`));
   await shot("11-credits-hover");
+  check("card has no scrollbar and reads 'Created by @Stripeman'", await ev(`const p=el('creditPop'); return getComputedStyle(p).overflow==='visible' && p.querySelector('.cp-by').textContent==='Created by @Stripeman'`));
   check("card offers About", await ev(`return getComputedStyle(el('aboutBtn')).display!=='none' && getComputedStyle(el('aboutText')).display==='none'`));
   await ev(`el('aboutBtn').click(); return 1`);
   check("About expands the card in place", await ev(`return document.querySelector('.credit').classList.contains('about') && getComputedStyle(el('aboutText')).display==='block' && el('aboutText').textContent.includes('lives in one file')`));
