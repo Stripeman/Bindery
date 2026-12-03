@@ -171,21 +171,22 @@ try {
   check("session delete with undo", await ev(`const n=workouts.length; el('toastAct').click(); return workouts.length===n+1`));
 
   // 12a. range switch (60/120/180 days, year menu, all time) + per-exercise history in pages of 30
-  check("range bar defaults to 60D", await ev(`return [...document.querySelectorAll('.rangebar .seg button')].find(b=>b.textContent==='60D').getAttribute('aria-selected')==='true'`));
+  check("default is All time while history is under 60 days", await ev(`return el('yearBtn').getAttribute('aria-selected')==='true' && el('yearBtn').textContent.startsWith('All time') && document.querySelector('.range-lbl').textContent==='Bench · All time'`));
   check("history shows only the selected exercise", await ev(`return document.querySelector('.sec').textContent==='History · Bench' && document.querySelectorAll('.sess').length===4`));
   await ev(`const base=Date.parse('2025-01-01T12:00'); for(let k=0;k<35;k++){ const d=new Date(base+k*7*864e5); workouts.push({id:uid(),date:localISO(d),name:'Bench',value:30+k,unit:'kg'}); } save(); render(); return 1`);
+  check("default switches to 60D once history is older than 60 days", await ev(`return [...document.querySelectorAll('.rangebar .seg button')].find(b=>b.textContent==='60D').getAttribute('aria-selected')==='true'`));
   check("old entries are outside the 60-day range", await ev(`return document.querySelectorAll('.sess').length===4 && !document.querySelector('.sess .d').textContent.includes('2025')`));
   await ev(`el('yearBtn').click(); return 1`);
   check("year menu lists years with entries plus All time", await ev(`return [...document.querySelectorAll('.range-menu button')].map(b=>b.firstChild.textContent).join(',')==='2026,2025,All time'`));
   await shot("13-year-menu");
   await ev(`[...document.querySelectorAll('.range-menu button')].find(b=>b.textContent.startsWith('2025')).click(); return 1`);
-  check("picking a year shows that year, 30 at a time", await ev(`return JSON.parse(localStorage.getItem('bindery.ui.v1')).range==='y2025' && document.querySelectorAll('.sess').length===30 && el('histMore').textContent==='Show 5 more' && el('yearBtn').textContent.startsWith('2025')`));
+  check("picking a year shows that year, 30 at a time", await ev(`return rangeChoice==='y2025' && !('range' in JSON.parse(localStorage.getItem('bindery.ui.v1'))) && document.querySelectorAll('.sess').length===30 && el('histMore').textContent==='Show 5 more' && el('yearBtn').textContent.startsWith('2025')`));
   check("history grouped by month headings", await ev(`const m=[...document.querySelectorAll('.month')].map(x=>x.textContent); return m.length>=7 && m[0].includes('2025')`));
   check("chart spans the whole year", await ev(`const l=[...document.querySelectorAll('.chart .lbl')].slice(-2).map(t=>t.textContent); return l[0].startsWith('Jan 1') && l[1].startsWith('Dec 31')`));
   await ev(`el('histMore').click(); return 1`);
   check("Show more loads the rest", await ev(`return document.querySelectorAll('.sess').length===35 && !el('histMore')`));
   await ev(`[...document.querySelectorAll('.rangebar .seg button')].find(b=>b.textContent==='180D').click(); return 1`);
-  check("180D selects and is remembered", await ev(`return JSON.parse(localStorage.getItem('bindery.ui.v1')).range==='180' && document.querySelectorAll('.sess').length===4`));
+  check("180D selects", await ev(`return rangeChoice==='180' && document.querySelectorAll('.sess').length===4`));
   await ev(`el('yearBtn').click(); return 1`);
   await ev(`document.querySelector('.stat').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true})); return 1`);
   check("clicking elsewhere closes the year menu", await ev(`return !document.querySelector('.range-menu')`));

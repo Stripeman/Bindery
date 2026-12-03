@@ -1238,14 +1238,22 @@ function weekLine() {
 
 /* ---------- progress range: 60 / 120 / 180 days, a year, or all time ---------- */
 const HIST_STEP = 30;
-function rangeKey() { const r = String(ui.range || "60"); return /^(60|120|180|all|y\d{4})$/.test(r) ? r : "60"; }
+/* default: All time until the exercise's history is older than 60 days, then 60D.
+   A range you pick yourself applies until you switch exercise or reload. */
+let rangeChoice = null;
+if (ui.range !== undefined) { delete ui.range; saveUI(); }
+function autoRange() {
+  const ds = workouts.filter((w) => w.name === series).map((w) => w.date).sort();
+  return !ds.length || ds[0] >= addDays(localISO(), -59) ? "all" : "60";
+}
+function rangeKey() { return rangeChoice && /^(60|120|180|all|y\d{4})$/.test(rangeChoice) ? rangeChoice : autoRange(); }
 function rangeInfo() {
   const r = rangeKey(), today = localISO();
   if (r === "all") return { key: r, label: "All time", from: null, to: null };
   if (r[0] === "y") { const y = r.slice(1); return { key: r, label: y, year: y, from: y + "-01-01", to: y + "-12-31" }; }
   return { key: r, label: "Last " + r + " days", from: addDays(today, -(Number(r) - 1)), to: today };
 }
-function setRange(r) { ui.range = r; saveUI(); rangeMenu = false; histShow = HIST_STEP; selPoint = null; editing = null; render(); }
+function setRange(r) { rangeChoice = r; rangeMenu = false; histShow = HIST_STEP; selPoint = null; editing = null; render(); }
 
 function rangeBar(all, rg) {
   const bar = mk("div", "rangebar");
@@ -1301,6 +1309,7 @@ function renderProgress(list) {
       c.setAttribute("aria-pressed", String(n === series));
       c.title = "Show " + n + " and fill in your last values";
       c.onclick = () => {
+        if (series !== n) rangeChoice = null;
         series = n; selPoint = null; histShow = HIST_STEP; rangeMenu = false;
         const l = lastEntry(n);
         draft = { ...draft, held: false, name: n, value: l ? String(l.value) : "", unit: l ? l.unit : draft.unit, sets: l && l.sets ? String(l.sets) : "", reps: l && l.reps ? String(l.reps) : "" };
