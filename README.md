@@ -32,6 +32,8 @@ Fonts are built into the file, so it looks the same offline.
 - **Quick logging.** Tap an exercise chip to fill in your last entry, adjust with **−/+**, then press **Log it**.
 - **Tick a workout task to log it.** If a task's title contains an exercise you've logged before (for example *"Leg day: Squat"*), ticking it offers a single line to log the session.
 - **Chart and stats.** Each exercise shows its latest value, change, best value and a chart spaced by date. Tap a point to see its value. New personal bests are marked **PB**.
+- **Look back in time.** Switch between the last **60 / 120 / 180 days**, a specific **year**, or **all time**. The stats, chart and history all follow your choice. Each exercise starts on all time until its first and latest entries are 60 days apart, then on 60 days.
+- **History.** Every entry for the selected exercise, newest first, grouped by month, 30 at a time with **Show more** for older ones.
 - **Fix mistakes.** Click a logged entry to edit or delete it. The **×** on an exercise chip lets you rename it, merge it into another exercise (handy for typos like *Push Ups* vs *Pushups*) or delete it, and nothing is deleted without confirmation.
 - **Weekly summary.** Sessions this week and your week streak are shown under the title.
 
