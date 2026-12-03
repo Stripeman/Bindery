@@ -276,7 +276,7 @@ try {
   const cb = await ev(`el('tabToday').click(); const r=el('creditBtn').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}`);
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cb.x, y: cb.y });
   await wait(300);
-  check("hovering the icon shows credits and license", await ev(`const p=el('creditPop'); return getComputedStyle(p).visibility==='visible' && p.textContent.includes('Terry Remsik') && p.textContent.includes('MIT License') && p.querySelector('a').href==='https://github.com/Stripeman/TaskList'`));
+  check("hovering the icon shows credits and license", await ev(`const p=el('creditPop'); return getComputedStyle(p).visibility==='visible' && p.textContent.includes('Terry Remsik') && p.textContent.includes('MIT License') && p.querySelector('a').href==='https://github.com/Stripeman/Bindery'`));
   check("credits card stays inside the window", await ev(`const p=el('creditPop').getBoundingClientRect(), w=document.querySelector('.window').getBoundingClientRect(); return p.left>=w.left && p.right<=w.right && p.top>=w.top`));
   await shot("11-credits-hover");
   check("card has no scrollbar and reads 'Created by @Stripeman'", await ev(`const p=el('creditPop'); return getComputedStyle(p).overflow==='visible' && p.querySelector('.cp-by').textContent==='Created by @Stripeman'`));
