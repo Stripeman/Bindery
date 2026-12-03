@@ -234,6 +234,14 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .sess-edit .btns{display:flex;gap:6px;margin-left:auto}
 .sess-edit .btn{padding:7px 12px;font-size:10px}
 
+/* tooltip: one styled tip replaces the browser's title tooltips */
+.tip{position:fixed;left:0;top:0;z-index:50;max-width:240px;padding:5px 9px 6px;border-radius:7px;background:var(--toast-bg);color:var(--toast-ink);font-family:"Spline Sans Mono",monospace;font-size:10.5px;line-height:1.35;letter-spacing:.05em;pointer-events:none;box-shadow:0 8px 20px -8px rgba(0,0,0,.45);opacity:0;transform:translateY(3px);transition:opacity 110ms ease,transform 110ms ease}
+.tip.below{transform:translateY(-3px)}
+.tip.on{opacity:1;transform:none}
+.tip::after{content:"";position:absolute;left:var(--ax,50%);bottom:-4px;width:8px;height:8px;margin-left:-4px;background:inherit;border-radius:1px;transform:rotate(45deg)}
+.tip.below::after{bottom:auto;top:-4px}
+@media (hover:none){.tip{display:none}}
+
 /* toast */
 .toast{position:fixed;left:50%;bottom:22px;z-index:10;display:flex;align-items:center;gap:14px;max-width:calc(100% - 32px);padding:10px 12px 10px 16px;background:var(--toast-bg);color:var(--toast-ink);border-radius:10px;box-shadow:0 12px 30px -12px rgba(0,0,0,.5);font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.08em;transform:translate(-50%,0)}
 .toast.show{animation:toastin 200ms cubic-bezier(.22,1,.36,1)}
@@ -581,10 +589,87 @@ function toast(msg, label, fn) {
 }
 function hideToast() { clearTimeout(toastTimer); el("toast").hidden = true; }
 
+/* ---------- tooltips: quick, styled replacement for the browser's title tooltips ----------
+   Any element with a title gets it moved to data-tip the moment the pointer reaches it,
+   so the native tooltip never appears. Short delay on first show; instant between neighbours. */
+const tipEl = mk("div", "tip");
+tipEl.setAttribute("role", "tooltip");
+tipEl.setAttribute("aria-hidden", "true");
+document.body.appendChild(tipEl);
+let tipFor = null, tipTimer = null, tipLastHide = 0, tipX = null;
+function tipTarget(n) {
+  while (n && n !== document.body && n.nodeType === 1) {
+    if (n.hasAttribute("title") || (n.dataset && n.dataset.tip)) return n;
+    n = n.parentNode;
+  }
+  return null;
+}
+function adoptTip(t) {
+  if (t.hasAttribute("title")) {
+    const v = t.getAttribute("title");
+    t.removeAttribute("title");
+    if (v) {
+      t.dataset.tip = v;
+      if (!t.hasAttribute("aria-label") && !t.textContent.trim()) t.setAttribute("aria-label", v);
+    } else delete t.dataset.tip;
+  }
+  return t.dataset ? t.dataset.tip : "";
+}
+function showTip(t) {
+  clearTimeout(tipTimer); tipTimer = null;
+  const text = adoptTip(t);
+  if (!text || !document.contains(t)) return hideTip();
+  tipFor = t;
+  tipEl.textContent = text;
+  tipEl.classList.remove("below");
+  tipEl.style.left = "0px"; tipEl.style.top = "0px";
+  const r = t.getBoundingClientRect(), w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  /* wide targets (like a task title) get the tip above the pointer, small ones centred */
+  const cx = r.width > 160 && tipX != null ? Math.max(r.left, Math.min(tipX, r.right)) : r.left + r.width / 2;
+  let x = Math.max(8, Math.min(cx - w / 2, window.innerWidth - w - 8));
+  let y = r.top - h - 8;
+  if (y < 8) { y = r.bottom + 8; tipEl.classList.add("below"); }
+  tipEl.style.left = x + "px"; tipEl.style.top = y + "px";
+  tipEl.style.setProperty("--ax", Math.max(10, Math.min(w - 10, cx - x)) + "px");
+  tipEl.classList.add("on");
+}
+function hideTip() {
+  clearTimeout(tipTimer); tipTimer = null;
+  if (tipEl.classList.contains("on")) tipLastHide = Date.now();
+  tipEl.classList.remove("on");
+  tipFor = null;
+}
+document.addEventListener("pointerover", (e) => {
+  if (e.pointerType === "touch") return;
+  tipX = e.clientX;
+  const t = tipTarget(e.target);
+  if (!t || t === tipFor) return;
+  adoptTip(t);
+  const quick = tipFor || Date.now() - tipLastHide < 400;
+  clearTimeout(tipTimer);
+  if (quick) showTip(t); else tipTimer = setTimeout(() => showTip(t), 220);
+});
+document.addEventListener("pointerout", (e) => {
+  const t = tipTarget(e.target);
+  if (t && e.relatedTarget && t.contains(e.relatedTarget)) return;
+  hideTip();
+});
+document.addEventListener("focusin", (e) => {
+  const t = e.target;
+  let kb = false;
+  try { kb = t.matches(":focus-visible"); } catch (err) {}
+  if (kb && tipTarget(t) === t) { tipX = null; showTip(t); }
+});
+document.addEventListener("focusout", hideTip);
+document.addEventListener("pointerdown", hideTip, true);
+document.addEventListener("keydown", hideTip, true);
+window.addEventListener("scroll", hideTip, true);
+
 /* ---------- render ---------- */
 function render() {
   rendering = true;
   try { doRender(); } finally { rendering = false; }
+  if (tipFor && !document.contains(tipFor)) hideTip();
   if (focusAfter) {
     const f = focusAfter; focusAfter = null;
     if (document.contains(f)) { f.focus(); try { const n = f.value.length; f.setSelectionRange(n, n); } catch (e) {} }
@@ -621,8 +706,8 @@ function calendar() {
 
   const box = mk("div", "cal");
   const head = mk("div", "cal-head");
-  const prev = mk("button", "act", ICON.left); prev.setAttribute("aria-label", "Previous month"); prev.onclick = () => setMonth(y, mo - 1);
-  const next = mk("button", "act", ICON.right); next.setAttribute("aria-label", "Next month"); next.onclick = () => setMonth(y, mo + 1);
+  const prev = mk("button", "act", ICON.left); prev.setAttribute("aria-label", "Previous month"); prev.title = "Previous month"; prev.onclick = () => setMonth(y, mo - 1);
+  const next = mk("button", "act", ICON.right); next.setAttribute("aria-label", "Next month"); next.title = "Next month"; next.onclick = () => setMonth(y, mo + 1);
   const title = mk("span", "cal-title"); title.textContent = first.toLocaleDateString(undefined, { month: "long" });
   const yearSel = mk("select"); yearSel.setAttribute("aria-label", "Year");
   const nowY = new Date().getFullYear();

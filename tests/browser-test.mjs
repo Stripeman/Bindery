@@ -255,6 +255,23 @@ try {
   await wait(300);
   check("credits card hides when the mouse leaves", await ev(`return getComputedStyle(el('creditPop')).visibility==='hidden'`));
 
+  // 12f. styled tooltips replace native title tooltips
+  const cg = await ev(`const r=el('cog').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cg.x, y: cg.y });
+  check("native title removed as soon as the pointer arrives", await ev(`return !el('cog').hasAttribute('title') && el('cog').dataset.tip==='Data & backup'`));
+  await wait(350);
+  check("styled tooltip appears with the text", await ev(`const t=document.querySelector('.tip'); return t.classList.contains('on') && t.textContent==='Data & backup'`));
+  check("tooltip stays on screen", await ev(`const r=document.querySelector('.tip').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth && r.top>=0`));
+  const tt = await ev(`const r=document.querySelector('.rows .text').getBoundingClientRect(); return {x:r.x+10,y:r.y+r.height/2}`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: tt.x, y: tt.y });
+  await wait(30);
+  check("moving to another control switches instantly", await ev(`const t=document.querySelector('.tip'); return t.classList.contains('on') && t.textContent==='Click to edit'`));
+  check("tooltip on a wide title sits near the pointer", await ev(`const r=document.querySelector('.tip').getBoundingClientRect(); return Math.abs((r.left+r.width/2)-${tt.x})<4 || r.left<=12`));
+  await shot("12-tooltip");
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
+  await wait(200);
+  check("tooltip hides when the pointer leaves", await ev(`return !document.querySelector('.tip').classList.contains('on')`));
+
   // 13. local date helper vs UTC
   check("local date is not UTC date (Berlin 00:30)", await ev(`const d=new Date(2026,11,3,0,30); return localISO(d)==='2026-12-03' && d.toISOString().slice(0,10)==='2026-12-02'`));
 
