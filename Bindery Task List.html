@@ -1238,13 +1238,17 @@ function weekLine() {
 
 /* ---------- progress range: 60 / 120 / 180 days, a year, or all time ---------- */
 const HIST_STEP = 30;
-/* default: All time until the exercise's history is older than 60 days, then 60D.
+/* default: All time until the exercise's first and latest entries are 60+ days apart, then 60D
+   (but All time if nothing was logged in the last 60 days, so the default is never empty).
    A range you pick yourself applies until you switch exercise or reload. */
 let rangeChoice = null;
 if (ui.range !== undefined) { delete ui.range; saveUI(); }
 function autoRange() {
   const ds = workouts.filter((w) => w.name === series).map((w) => w.date).sort();
-  return !ds.length || ds[0] >= addDays(localISO(), -59) ? "all" : "60";
+  if (!ds.length) return "all";
+  const span = Math.round((parseISO(ds[ds.length - 1]) - parseISO(ds[0])) / 864e5);
+  const recent = ds[ds.length - 1] >= addDays(localISO(), -59);
+  return span >= 60 && recent ? "60" : "all";
 }
 function rangeKey() { return rangeChoice && /^(60|120|180|all|y\d{4})$/.test(rangeChoice) ? rangeChoice : autoRange(); }
 function rangeInfo() {
