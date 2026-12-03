@@ -172,6 +172,17 @@ textarea{display:block;width:100%;margin-top:8px;padding:9px 11px;font-family:in
 .ex-row .note2{flex:1 1 100%;font-size:13.5px;font-style:italic;color:var(--muted)}
 .btn.ghost.danger{color:var(--accent-dark);border-color:var(--accent)}
 .btn:disabled{opacity:.45;cursor:default}
+.rangebar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding:16px 0 0}
+.range-lbl{font-family:"Spline Sans Mono",monospace;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted)}
+.rangebar .seg button{padding:6px 11px}
+.yearwrap{position:relative;display:flex}
+.range-menu{position:absolute;right:-3px;top:calc(100% + 8px);z-index:6;min-width:150px;padding:6px;display:flex;flex-direction:column;gap:2px;background:var(--card);border:1px solid var(--line2);border-radius:10px;box-shadow:0 14px 30px -12px var(--shadow);animation:in 160ms cubic-bezier(.22,1,.36,1)}
+.range-menu button{display:flex;justify-content:space-between;gap:14px;padding:7px 10px;border:0;border-radius:7px;background:none;font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.08em;color:var(--ink-soft);text-align:left;cursor:pointer}
+.range-menu button:hover{background:var(--line)}
+.range-menu button[aria-checked="true"]{color:var(--accent-dark)}
+.range-menu .cnt{color:var(--faint)}
+.month{padding:14px 1px 4px;font-family:"Spline Sans Mono",monospace;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line)}
+.more-btn{display:block;margin:14px auto 4px}
 .sess.static{cursor:default}
 .sess.static:hover{background:none}
 .panel .where{margin-top:13px;font-family:"Spline Sans Mono",monospace;font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);word-break:break-all}
@@ -226,7 +237,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .sec{padding:14px 0 4px;font-family:"Spline Sans Mono",monospace;font-size:9.5px;letter-spacing:.13em;text-transform:uppercase;color:var(--muted);border-top:1px solid var(--line)}
 .sess{display:flex;align-items:center;gap:12px;width:100%;padding:10px 1px;border:0;border-bottom:1px solid var(--line);background:none;font-family:inherit;font-size:15.5px;color:var(--ink);text-align:left;cursor:pointer}
 .sess:hover{background:var(--line)}
-.sess .d{font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.08em;color:var(--muted);width:64px;flex:0 0 auto}
+.sess .d{font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.08em;color:var(--muted);width:96px;flex:0 0 auto}
 .sess .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sess .v{margin-left:auto;font-family:"Spline Sans Mono",monospace;font-size:13px;color:var(--ink);white-space:nowrap}
 .pb{margin-left:6px;padding:1px 5px;border-radius:4px;background:var(--accent-soft);font-family:"Spline Sans Mono",monospace;font-size:9px;letter-spacing:.1em;color:var(--accent-dark);vertical-align:2px}
@@ -396,7 +407,7 @@ const saveUI = () => writeLS(UIKEY, ui);
 let tab = "today", editing = null, tray = null, logPrompt = null, series = null, selPoint = null;
 let draft = { name: "", value: "", unit: "", date: "", sets: "", reps: "" };
 let rendering = false, focusAfter = null, lastDay = localISO(), fileHandle = null;
-let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null;
+let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null, rangeMenu = false, histShow = 30;
 
 let fileTimer = null;
 function save() {
@@ -1225,6 +1236,53 @@ function weekLine() {
   return "This week · " + n + " session" + (n === 1 ? "" : "s") + (streak > 1 ? " · " + streak + "-week streak" : "");
 }
 
+/* ---------- progress range: 60 / 120 / 180 days, a year, or all time ---------- */
+const HIST_STEP = 30;
+function rangeKey() { const r = String(ui.range || "60"); return /^(60|120|180|all|y\d{4})$/.test(r) ? r : "60"; }
+function rangeInfo() {
+  const r = rangeKey(), today = localISO();
+  if (r === "all") return { key: r, label: "All time", from: null, to: null };
+  if (r[0] === "y") { const y = r.slice(1); return { key: r, label: y, year: y, from: y + "-01-01", to: y + "-12-31" }; }
+  return { key: r, label: "Last " + r + " days", from: addDays(today, -(Number(r) - 1)), to: today };
+}
+function setRange(r) { ui.range = r; saveUI(); rangeMenu = false; histShow = HIST_STEP; selPoint = null; editing = null; render(); }
+
+function rangeBar(all, rg) {
+  const bar = mk("div", "rangebar");
+  bar.appendChild(mk("span", "range-lbl")).textContent = (series || "") + " · " + rg.label;
+  const seg = mk("div", "seg mono");
+  seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", "Range");
+  ["60", "120", "180"].forEach((d) => {
+    const b = mk("button"); b.textContent = d + "D"; b.title = "Last " + d + " days";
+    b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(rg.key === d));
+    b.onclick = () => setRange(d);
+    seg.appendChild(b);
+  });
+  const years = [...new Set(all.map((w) => w.date.slice(0, 4)))].sort().reverse();
+  const wrap = mk("span", "yearwrap");
+  const yb = mk("button", "", esc(rg.year || (rg.key === "all" ? "All time" : "Year")) + ICON.down);
+  yb.id = "yearBtn"; yb.title = "Pick a year";
+  yb.setAttribute("role", "tab"); yb.setAttribute("aria-selected", String(!!rg.year || rg.key === "all"));
+  yb.setAttribute("aria-haspopup", "menu"); yb.setAttribute("aria-expanded", String(rangeMenu));
+  yb.onclick = () => { rangeMenu = !rangeMenu; render(); };
+  wrap.appendChild(yb);
+  if (rangeMenu) {
+    const menu = mk("div", "range-menu"); menu.setAttribute("role", "menu");
+    const item = (label, key, count) => {
+      const b = mk("button", "", "<span>" + esc(label) + '</span><span class="cnt">' + count + "</span>");
+      b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(rg.key === key));
+      b.onclick = () => setRange(key);
+      menu.appendChild(b);
+    };
+    years.forEach((y) => item(y, "y" + y, all.filter((w) => w.date.startsWith(y)).length));
+    item("All time", "all", all.length);
+    wrap.appendChild(menu);
+  }
+  seg.appendChild(wrap);
+  bar.appendChild(seg);
+  return bar;
+}
+
 function renderProgress(list) {
   const today = localISO();
   const names = exerciseNames();
@@ -1243,7 +1301,7 @@ function renderProgress(list) {
       c.setAttribute("aria-pressed", String(n === series));
       c.title = "Show " + n + " and fill in your last values";
       c.onclick = () => {
-        series = n; selPoint = null;
+        series = n; selPoint = null; histShow = HIST_STEP; rangeMenu = false;
         const l = lastEntry(n);
         draft = { ...draft, held: false, name: n, value: l ? String(l.value) : "", unit: l ? l.unit : draft.unit, sets: l && l.sets ? String(l.sets) : "", reps: l && l.reps ? String(l.reps) : "" };
         render();
@@ -1332,8 +1390,18 @@ function renderProgress(list) {
     return;
   }
 
-  /* stats + chart for the selected exercise */
-  const data = workouts.filter((w) => w.name === series).sort(byDate);
+  /* range switch, then stats + chart + history for the selected exercise within that range */
+  const all = workouts.filter((w) => w.name === series).sort(byDate);
+  const rg = rangeInfo();
+  list.appendChild(rangeBar(all, rg));
+  const data = all.filter((w) => (!rg.from || w.date >= rg.from) && (!rg.to || w.date <= rg.to));
+  if (!data.length) {
+    const e = mk("div", "empty");
+    e.append("No " + series + " entries " + (rg.year ? "in " + rg.year : rg.key === "all" ? "yet" : "in the last " + rg.key + " days") + ". ");
+    if (rg.key !== "all") { const a = mk("button", "linkish"); a.textContent = "Show all time"; a.onclick = () => setRange("all"); e.appendChild(a); }
+    list.appendChild(e);
+    return;
+  }
   const first = data[0], last = data[data.length - 1];
   const best = data.reduce((m, w) => (w.value > m.value ? w : m), data[0]);
   const delta = num(last.value - first.value);
@@ -1345,21 +1413,32 @@ function renderProgress(list) {
     '<div><span class="n">' + pad2(data.length) + '</span><span class="k">Entries</span></div>'));
   const perDay = [];
   data.forEach((w) => { const p = perDay[perDay.length - 1]; if (p && p.date === w.date) { if (w.value > p.value) perDay[perDay.length - 1] = w; } else perDay.push(w); });
-  list.appendChild(lineChart(perDay));
+  const dom = rg.key === "all" ? null : [rg.from, rg.year && rg.to > today && rg.from <= today ? today : rg.to];
+  list.appendChild(lineChart(perDay, dom));
 
-  /* recent entries, click to edit */
-  list.appendChild(mk("div", "sec")).textContent = "Recent";
-  const bestIds = new Set();
-  exerciseNames().forEach((n) => { const l = workouts.filter((w) => w.name === n).sort(byDate); const b = l.reduce((m, w) => (w.value > m.value ? w : m), l[0]); if (l.length > 1) bestIds.add(b.id); });
-  [...workouts].sort((a, b) => byDate(b, a)).slice(0, 12).forEach((w) => {
+  /* history: this exercise only, newest first, grouped by month, 30 at a time; click an entry to edit */
+  list.appendChild(mk("div", "sec")).textContent = "History · " + series;
+  const pbId = all.length > 1 ? all.reduce((m, w) => (w.value > m.value ? w : m), all[0]).id : null;
+  const newest = [...data].reverse();
+  let month = "";
+  newest.slice(0, histShow).forEach((w) => {
+    const m = w.date.slice(0, 7);
+    if (m !== month) { month = m; list.appendChild(mk("div", "month")).textContent = parseISO(w.date).toLocaleDateString(undefined, { month: "long", year: "numeric" }); }
     if (editing && editing.wid === w.id) return list.appendChild(sessionEditor(w));
     const r = mk("button", "sess",
-      '<span class="d">' + esc(shortDate(w.date)) + '</span><span class="nm">' + esc(w.name) + (bestIds.has(w.id) ? '<span class="pb">PB</span>' : "") +
+      '<span class="d">' + esc(dayDate(w.date, true)) + '</span><span class="nm">' + (w.id === pbId ? '<span class="pb">PB</span>' : "") +
       '</span><span class="v">' + esc(fmtEntry(w)) + "</span>");
     r.title = "Edit";
     r.onclick = () => { editing = { wid: w.id }; render(); };
     list.appendChild(r);
   });
+  if (newest.length > histShow) {
+    const more = mk("button", "btn ghost more-btn");
+    more.id = "histMore";
+    more.textContent = "Show " + Math.min(HIST_STEP, newest.length - histShow) + " more";
+    more.onclick = () => { histShow += HIST_STEP; render(); };
+    list.appendChild(more);
+  }
 }
 
 function sessionEditor(w) {
@@ -1401,7 +1480,7 @@ function sessionEditor(w) {
 const NS = "http://www.w3.org/2000/svg";
 const svgEl = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
 let chartW = 0;
-function lineChart(data) {
+function lineChart(data, dom) {
   const wrap = mk("div", "chart");
   const W = Math.max(260, Math.round(el("list").clientWidth - 60) || 580), H = 190, padL = 34, padR = 12, padT = 22, padB = 24;
   chartW = W;
@@ -1410,7 +1489,9 @@ function lineChart(data) {
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if (hi === lo) { hi = lo + 1; lo = lo - 1; }
   const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
-  const t = data.map((d) => parseISO(d.date).getTime()), t0 = t[0], t1 = t[t.length - 1];
+  const t = data.map((d) => parseISO(d.date).getTime());
+  /* x axis spans the chosen range (or first→last entry for all time) */
+  const t0 = dom ? parseISO(dom[0]).getTime() : t[0], t1 = dom ? parseISO(dom[1]).getTime() : t[t.length - 1];
   const x = (i) => (t1 === t0 ? padL + (W - padL - padR) / 2 : padL + ((t[i] - t0) / (t1 - t0)) * (W - padL - padR));
   const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
 
@@ -1435,8 +1516,9 @@ function lineChart(data) {
     const anchor = px < 70 ? "start" : px > W - 70 ? "end" : "middle";
     svg.appendChild(svgEl("text", { x: px, y: Math.max(11, y(d.value) - 11), class: "g-sel", "text-anchor": anchor })).textContent = fmtEntry(d) + " · " + shortDate(d.date);
   }
-  svg.appendChild(svgEl("text", { x: x(0), y: H - 6, class: "lbl", "text-anchor": "start" })).textContent = shortDate(data[0].date);
-  if (t1 !== t0) svg.appendChild(svgEl("text", { x: x(data.length - 1), y: H - 6, class: "lbl", "text-anchor": "end" })).textContent = shortDate(data[data.length - 1].date);
+  const l0 = dom ? dom[0] : data[0].date, l1 = dom ? dom[1] : data[data.length - 1].date;
+  svg.appendChild(svgEl("text", { x: dom ? padL : x(0), y: H - 6, class: "lbl", "text-anchor": "start" })).textContent = dayDate(l0);
+  if (t1 !== t0) svg.appendChild(svgEl("text", { x: dom ? W - padR : x(data.length - 1), y: H - 6, class: "lbl", "text-anchor": "end" })).textContent = dayDate(l1);
   wrap.appendChild(svg);
   return wrap;
 }
@@ -1454,7 +1536,11 @@ el("draft").onkeydown = (e) => { if (e.key === "Enter") addTask(); };
 el("tabToday").onclick = () => { if (tab !== "today") { tab = "today"; editing = null; render(); } else toggleCal(); };
 el("viewTitle").onclick = () => { if (tab === "today") toggleCal(); };
 el("tabProgress").onclick = () => { tab = "progress"; editing = null; tray = null; calOpen = false; render(); };
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && calOpen) { calOpen = false; render(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (rangeMenu) { rangeMenu = false; render(); } else if (calOpen) { calOpen = false; render(); }
+});
+document.addEventListener("pointerdown", (e) => { if (rangeMenu && !e.target.closest(".yearwrap")) { rangeMenu = false; render(); } });
 el("cog").onclick = () => { const p = el("panel"); p.hidden = !p.hidden; };
 document.querySelectorAll("#themeSeg button").forEach((b) => (b.onclick = () => { ui.theme = b.dataset.v; saveUI(); applyAppearance(); }));
 el("linkFile").onclick = linkFile;
