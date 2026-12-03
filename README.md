@@ -59,6 +59,12 @@ node tests/browser-test.mjs "Bindery Task List.html" <folder-for-screenshots>
 
 The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It expects Chrome at `C:/Program Files/Google/Chrome/Application/chrome.exe`; change the `CHROME` constant at the top of the script for other locations.
 
-## Fonts
+## Credits
 
-Newsreader, Bodoni Moda and Spline Sans Mono, embedded in the HTML file. All three are licensed under the [SIL Open Font License](https://openfontlicense.org).
+Created by **Terry Remsik** ([@Stripeman](https://github.com/Stripeman)).
+
+Fonts: Newsreader, Bodoni Moda and Spline Sans Mono, embedded in the HTML file under the [SIL Open Font License](https://openfontlicense.org).
+
+## License
+
+Copyright © 2026 Terry Remsik. Released under the [MIT License](LICENSE): you're free to use, copy, change and share it, as long as the copyright notice and license are kept. The embedded fonts keep their own license (see above).
