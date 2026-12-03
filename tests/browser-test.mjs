@@ -243,6 +243,18 @@ try {
   await ev(`[...document.querySelectorAll('.editbox .linkish')].find(b=>b.textContent==='No date').click(); document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true})); return 1`);
   await shot("10-today-after-dates");
 
+  // 12e. credits icon in the footer
+  check("credits card hidden until hover/focus", await ev(`return getComputedStyle(el('creditPop')).visibility==='hidden'`));
+  const cb = await ev(`el('tabToday').click(); const r=el('creditBtn').getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: cb.x, y: cb.y });
+  await wait(300);
+  check("hovering the icon shows credits and license", await ev(`const p=el('creditPop'); return getComputedStyle(p).visibility==='visible' && p.textContent.includes('Terry Remsik') && p.textContent.includes('MIT License') && p.querySelector('a').href==='https://github.com/Stripeman/TaskList'`));
+  check("credits card stays inside the window", await ev(`const p=el('creditPop').getBoundingClientRect(), w=document.querySelector('.window').getBoundingClientRect(); return p.left>=w.left && p.right<=w.right && p.top>=w.top`));
+  await shot("11-credits-hover");
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 5, y: 5 });
+  await wait(300);
+  check("credits card hides when the mouse leaves", await ev(`return getComputedStyle(el('creditPop')).visibility==='hidden'`));
+
   // 13. local date helper vs UTC
   check("local date is not UTC date (Berlin 00:30)", await ev(`const d=new Date(2026,11,3,0,30); return localISO(d)==='2026-12-03' && d.toISOString().slice(0,10)==='2026-12-02'`));
 
