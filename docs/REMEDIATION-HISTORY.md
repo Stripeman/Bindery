@@ -87,3 +87,13 @@ These are historical results from the cited revisions; rerun the documented chec
 - Candidate remediation: reuse the existing safe integer count validator before workout creation and editing; reject malformed input before mutation or ID allocation, and retain the draft/editor on failure. Blank and zero counts remain optional.
 - Four regression checks added for direct creation, form entry, atomic editing and valid count backup round trips. Local execution and scanner confirmation pending.
 - The full alert narrative was not supplied; the candidate targets the reported line and equivalent edit path.
+
+### Alert #12 final validation
+
+- All 227 browser regression checks passed.
+- All 223 previous regression checks retained.
+- All four additional alert #12 regression checks passed.
+- Zero browser console errors or exceptions.
+- Final read-only code review: no actionable code defects.
+- PR CodeQL checks passed with no open branch alerts.
+- Post-merge AI scanner verification remains pending.
