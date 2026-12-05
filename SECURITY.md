@@ -38,4 +38,3 @@ The browser suite uses a temporary Chrome profile and Chrome's debugging pipe. I
 - Backups are JSON files and should be treated as user data. The application does not transmit them to a service.
 
 See [the remediation history](docs/REMEDIATION-HISTORY.md) for the recorded scanner alerts, review findings, dispositions, and evidence.
-

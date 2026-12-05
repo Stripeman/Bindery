@@ -36,4 +36,3 @@ No semantic-versioned releases or version tags exist in the repository history a
 
 - Addressed scanner findings for unsafe imported IDs, backup validation and state changes, ignored storage failures, browser-test debugging-port exposure, file-handle validation, and the browser-test command line. See [Remediation history](docs/REMEDIATION-HISTORY.md) for individual alert identifiers, dispositions, and evidence.
 - The explicitly assessed false positives for dynamic test expressions and the test screenshot output path were dismissed with technical justifications; no other findings were automatically dismissed.
-

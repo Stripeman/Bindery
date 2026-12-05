@@ -52,4 +52,3 @@ Review-comment identifiers below are GitHub review comment IDs on PR #4. Unless 
 | CodeQL and GitHub Advanced Security, PR-head commit `7f4d30d` | Both checks passed; no open alerts were returned for the PR head ref. |
 
 These are historical results from the cited revisions; rerun the documented checks for the current change before release.
-
