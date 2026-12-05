@@ -143,6 +143,16 @@ try {
   check("undated finished task goes to Earlier", await ev(`return [...document.querySelectorAll('.fold.nested .text')].some(t=>t.textContent==='Old finished')`));
   check("task titles are not HTML-injected", await ev(`return !document.querySelector('.text b') && [...document.querySelectorAll('.text')].some(t=>t.textContent==='Gym <b>x</b>')`));
 
+  const unsafeIdsFile = JSON.stringify({ tasks: [
+    { id: 9007199254740992, title: "Unsafe task id" } ],
+    workouts: [{ id: Number.MAX_SAFE_INTEGER, date: "2026-11-20", name: "Unsafe workout id", value: 1 }] });
+  await ev(`loadJSON(${JSON.stringify(unsafeIdsFile)}); return 1`);
+  check("unsafe imported IDs are replaced", await ev(`return Number.isSafeInteger(items[0].id) && items[0].id!==9007199254740992 && Number.isSafeInteger(workouts[0].id) && workouts[0].id!==Number.MAX_SAFE_INTEGER`));
+  await ev(`el('draft').value='Created after unsafe import'; addTask(); addWorkout({name:'Created after unsafe import',value:1,unit:'',date:localISO()}); return 1`);
+  await load();
+  check("new task and workout IDs stay safe and unique after reload", await ev(`const ids=[...items,...workouts].map(x=>x.id); return ids.every(Number.isSafeInteger) && new Set(ids).size===ids.length`));
+  await ev(`loadJSON(${JSON.stringify(file)}); return 1`);
+
   // 12. progress tab
   await ev(`el('tabProgress').click(); return 1`);
   check("form opens prefilled with last entry", await ev(`el('tabProgress').click(); return el('wName').value==='Bench' && el('wVal').value==='55'`));

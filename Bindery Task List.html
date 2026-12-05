@@ -377,7 +377,7 @@ const uid = () => { let n = Date.now(); if (n <= lastId) n = lastId + 1; lastId 
 const bump = (list) => list.forEach((x) => { if (x.id > lastId) lastId = x.id; });
 function takeIds(list) {
   const seen = new Set();
-  list.forEach((x) => { const id = Number(x.id); x.id = Number.isFinite(id) && id > 0 && !seen.has(id) ? id : 0; if (x.id) seen.add(x.id); });
+  list.forEach((x) => { const id = Number(x.id); x.id = Number.isSafeInteger(id) && id > 0 && id <= Date.now() && !seen.has(id) ? id : 0; if (x.id) seen.add(x.id); });
   bump(list.filter((x) => x.id));
   list.forEach((x) => { if (!x.id) x.id = uid(); });
   return list;
