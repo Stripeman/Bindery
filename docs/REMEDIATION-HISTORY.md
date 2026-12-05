@@ -14,6 +14,9 @@ This record is reconstructed from repository commits, pull requests, code-scanni
 | AI scan alert #6, CWE-306 | Medium | The browser test harness previously exposed Chrome through a fixed localhost debugging port, allowing other local processes to connect to DevTools. | Use Chrome's private debugging pipe and a throwaway profile instead of a TCP debugging port. The remediation is on PR #4. The alert remained open on the default-branch scan at the last recorded check; it was not dismissed. | [PR #4](https://github.com/Stripeman/Bindery/pull/4), commits `df67b22` and `f905335`; harness invocation in `tests/browser-test.mjs`. |
 | AI scan alert #7, CWE-754 | Medium | An invalid selected file could be linked or overwritten before its contents were validated. | Read and validate selected backups before preservation writes or linking, and keep generated IDs provisional until preservation succeeds. Same-file selections are rejected before writes. The remediation is on PR #4. The alert remained open on the default-branch scan at the last recorded check; it was not dismissed. | [PR #4](https://github.com/Stripeman/Bindery/pull/4), commits `562010a` and `cb826f5`; tests cover malformed files, same-file aliases, and preservation failures. |
 | CodeQL alert #8, `js/command-line-injection` | Critical | A user-provided value was reported in the browser-test command line. | Investigated and fixed in the test harness: Chrome is launched as a fixed platform-specific executable with an argument array, without a shell, and uses the private debugging pipe. The PR-head scan reported no open alerts; no dismissal was recorded. | [PR #4](https://github.com/Stripeman/Bindery/pull/4), commit `f905335`; `tests/browser-test.mjs` uses `spawn` with fixed executable selection and argv arguments. |
+| AI scan alert #9, CWE-20 | Medium | Invalid task due and completion dates could be accepted and disrupt scheduling or repeating tasks. | Recovered candidate: shared Gregorian calendar validation and atomic backup rejection. Scanner disposition pending. | Recovered invalid-date, leap-day, and legacy-timestamp regression tests. |
+| AI scan alert #10, CWE-693 | Medium | Restoring data could overwrite the only preserved copy during subsequent autosave. | Recovered candidate: an independent persistent pre-restore snapshot, recovery action, and fail-closed preservation. Scanner disposition pending. | Recovered recovery, quota-failure, overlapping-operation, autosave, and startup regressions. |
+| AI scan alert #11, CWE-190 | Low | Rounding a large finite workout value could overflow and serialize as null. | Recovered candidate: finite-value validation, safe rounding, and normalized chart arithmetic. Scanner disposition pending. | Recovered extreme-value, manual-entry, and serialization regressions. |
 
 The last recorded PR-head CodeQL and GitHub Advanced Security checks passed on commit [`7f4d30d`](https://github.com/Stripeman/Bindery/commit/7f4d30ddcf3857cbed0ee867fda8187f47b3bbaf), with no open code-scanning alerts on that PR ref. Alerts #3–#7 were still reported open against the default branch at the last direct alert query. That difference is recorded rather than interpreted as dismissal or closure.
 
@@ -49,6 +52,18 @@ Review-comment identifiers below are GitHub review comment IDs on PR #4. Unless 
 | PR #4, commit `4ac61bc` | Full browser suite reported 157/157 passing. |
 | PR #4, commit `ea6d32b` | Full browser suite reported 183/183 passing after bounded autosave queue coverage. |
 | PR #4, commit `7f4d30d` | Full browser suite reported 190/190 passing after midnight startup coverage. |
+| Local baseline `16e5c03`, 2026-12-05 | 190/190 passed before recovery. |
+| Reconstructed alerts #9–#11 candidate | Local recovery validation: 210/210 browser regression checks passed, including all 190 baseline checks and 20 recovered checks. Zero console errors. Scanner verification pending. |
+| Follow-up review R1/R2 | Candidate fixes for malformed/unreadable browser storage and arbitrary date suffixes; seven additional regression checks added. Execution and scanner verification pending. |
 | CodeQL and GitHub Advanced Security, PR-head commit `7f4d30d` | Both checks passed; no open alerts were returned for the PR head ref. |
 
 These are historical results from the cited revisions; rerun the documented checks for the current change before release.
+
+### Final local recovery validation
+
+- All 217 browser regression checks passed.
+- All 190 original baseline checks retained.
+- All 20 recovered regression checks passed.
+- All 7 additional review regression checks passed.
+- Review findings R1 and R2 remediated.
+- GitHub scanner verification remains pending.

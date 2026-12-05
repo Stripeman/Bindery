@@ -64,7 +64,10 @@ async function ev(expr) {
   return r.result.value;
 }
 async function shot(name) { const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: true }); writeFileSync(join(outDir, name + ".png"), Buffer.from(r.data, "base64")); }
-async function load() { await send("Page.navigate", { url: pathToFileURL(pagePath).href }); await wait(900); }
+async function load() {
+  await send("Page.navigate", { url: pathToFileURL(pagePath).href }); await wait(900);
+  await ev(`window.loadJSON=(text)=>{ selectionEpoch++; let backup; try { backup=parseBackup(text); } catch(e) { stamp('That file could not be read; your data was left unchanged.'); return false; } restoreBackup(backup); return true; };`);
+}
 
 try {
   const targets = await send("Target.getTargets", {}, null);
@@ -82,6 +85,23 @@ try {
   check("empty state message", await ev(`return document.querySelector('.empty')?.textContent`) === "All clear. Add the next task below.");
   check("only two tabs", await ev(`return document.querySelectorAll('.head .seg button').length`) === 2);
   check("bundled fonts load", await ev(`await document.fonts.ready; return ['Newsreader','Bodoni Moda','Spline Sans Mono'].every(f=>document.fonts.check('16px "'+f+'"'))`));
+
+  check("invalid task calendar dates reject backup", await ev(`
+    const before=JSON.stringify(items);
+    await importBackup({text:async()=>JSON.stringify({tasks:[{title:'Bad date',date:'2026-00-01'}],workouts:[]})});
+    return JSON.stringify(items)===before;
+  `));
+  check("restore retains a separate pre-restore recovery snapshot", await ev(`
+    items=[{id:1,title:'Recovery original',note:'',done:false,bucket:'today',doneAt:null,repeat:null,date:null}]; workouts=[]; save();
+    await importBackup({text:async()=>JSON.stringify({tasks:[{title:'Replacement'}],workouts:[]})});
+    const snapshot=JSON.parse(localStorage.getItem('bindery.recovery.v1'));
+    return snapshot && snapshot.tasks[0].title==='Recovery original' && items[0].title==='Replacement';
+  `));
+  check("extreme workout input cannot serialize as null", await ev(`
+    tab='progress'; render(); el('wVal').value='1e308'; el('wVal').dispatchEvent(new Event('input')); el('wAdd').click();
+    return !workouts.length || (Number.isFinite(workouts[0].value) && JSON.parse(payload()).workouts[0].value!==null);
+  `));
+  await ev(`items=[]; workouts=[]; tab='today'; save(); render(); return 1`);
 
   // 2. add tasks quickly -> unique ids
   await ev(`for (const t of ['Bench press','Leg day: Squat','Buy groceries','Call mum']) { el('draft').value=t; el('write').click(); } return 1`);
@@ -1359,6 +1379,237 @@ try {
   `));
   await ev(`Storage.prototype.setItem=window.testSetItem; el('draft').value='Storage recovery'; el('write').click(); document.querySelector('#themeSeg [data-v=auto]').click(); return 1`);
   check("storage warning clears only after failed data and settings writes succeed", await ev(`return el('storageWarning').hidden`));
+
+  check("invalid due and completion dates reject atomically for all task states", await ev(`
+    const before=JSON.stringify({items,workouts}), beforeId=lastId, stored=localStorage.getItem(KEY);
+    for (const date of ['2026-00-01','2026-13-01','2026-04-31','2025-02-29','1900-02-29','2100-02-29','2026-01-00']) {
+      for (const field of ['date','doneAt']) for (const done of [false,true]) {
+        const row={title:'Bad date',done,repeat:[0,1,2,3,4,5,6],[field]:date};
+        await importBackup({text:async()=>JSON.stringify({tasks:[{id:0,title:'Valid'},row],workouts:[]})});
+        if (JSON.stringify({items,workouts})!==before || lastId!==beforeId || localStorage.getItem(KEY)!==stored) return false;
+      }
+    }
+    return true;
+  `));
+  check("shared date validation accepts leap days and legacy task timestamps", await ev(`
+    const b=parseBackup(JSON.stringify({tasks:[
+      {title:'Leap',date:'2000-02-29',done:true,doneAt:'2024-02-29T12:00:00Z',repeat:[1]},
+      {title:'Timestamp',date:'2026-04-30T12:00:00Z'}],workouts:[{date:'2024-02-29T12:00:00Z',value:1}]}));
+    return b.items[0].date==='2000-02-29' && b.items[0].doneAt==='2024-02-29' &&
+      b.items[1].date==='2026-04-30' && b.workouts[0].date==='2024-02-29';
+  `));
+  check("null, empty, non-finite and non-numeric workout values reject backup atomically", await ev(`
+    const before=JSON.stringify({items,workouts}), beforeId=lastId;
+    for (const value of [null,'','  ','Infinity','NaN',{},true]) {
+      await importBackup({text:async()=>JSON.stringify({tasks:[{id:0,title:'Replacement'}],workouts:[{date:'2024-02-29',value}]})});
+      if (JSON.stringify({items,workouts})!==before || lastId!==beforeId) return false;
+    }
+    return true;
+  `));
+  check("finite extremes survive import, rendering and JSON round trips", await ev(`
+    const values=[Number.MAX_VALUE,-Number.MAX_VALUE,1e308,-1e308,Number.MIN_VALUE,0,123.456];
+    const b=parseBackup(JSON.stringify({tasks:[],workouts:values.map((value,i)=>({id:i+1,date:'2024-02-29',name:'Extreme',value}))}));
+    const copy=JSON.parse(JSON.stringify(b.workouts));
+    if (!values.every((v,i)=>Object.is(copy[i].value,v))) return false;
+    const before=workouts; workouts=b.workouts; tab='progress'; series='Extreme'; render(); workouts=before;
+    tab='today'; render();
+    return num(Number.MAX_VALUE)===Number.MAX_VALUE && num(-Number.MAX_VALUE)===-Number.MAX_VALUE;
+  `));
+  check("workout form and editor safely save extreme values and reject non-finite input", await ev(`
+    fileHandle=null; editing=null; tab='progress'; series=null; workouts=[]; draft={name:'Extreme form',value:'',unit:'',date:'',sets:'',reps:''}; render();
+    el('wVal').value='1e308'; el('wVal').dispatchEvent(new Event('input')); el('wAdd').click();
+    if (workouts.length!==1 || workouts[0].value!==1e308 || JSON.parse(payload()).workouts[0].value!==1e308) return false;
+    document.querySelector('.sess').click();
+    let input=document.querySelector('.sess-edit .w-val');
+    input.value='-1e308'; [...document.querySelectorAll('.sess-edit button')].find(b=>b.textContent==='Save').click();
+    if (workouts[0].value!==-1e308 || JSON.parse(payload()).workouts[0].value!==-1e308) return false;
+    document.querySelector('.sess').click();
+    input=document.querySelector('.sess-edit .w-val'); input.value='';
+    [...document.querySelectorAll('.sess-edit button')].find(b=>b.textContent==='Save').click();
+    const ok=workouts[0].value===-1e308 && !!editing;
+    editing=null; tab='today'; render(); return ok;
+  `));
+  check("snapshot failure blocks import and linked-file restoration without losing prior recovery", await ev(`
+    fileHandle=null; editing=null; items=[{id:1,title:'Current',note:'',done:false,bucket:'today',doneAt:null,repeat:null,date:null}];
+    workouts=[{id:2,date:'2024-02-29',name:'Current',value:5,unit:''}]; save();
+    localStorage.setItem(RECOVERYKEY,JSON.stringify({tasks:[{title:'Older recovery'}],workouts:[]}));
+    const prior=localStorage.getItem(RECOVERYKEY), before=JSON.stringify({items,workouts}), beforeId=lastId;
+    const original=Storage.prototype.setItem, picker=window.showOpenFilePicker;
+    const h={name:'other.json',getFile:async()=>({text:async()=>JSON.stringify({tasks:[{id:0,title:'New'}],workouts:[]})})};
+    Storage.prototype.setItem=function(k,v){if(k===RECOVERYKEY) throw new DOMException('Quota','QuotaExceededError'); return original.call(this,k,v)};
+    window.showOpenFilePicker=async()=>[h];
+    try {
+      await importBackup({text:async()=>JSON.stringify({tasks:[{id:0,title:'New'}],workouts:[]})});
+      const first=JSON.stringify({items,workouts})===before && lastId===beforeId && localStorage.getItem(RECOVERYKEY)===prior && !el('storageWarning').hidden;
+      await openExisting();
+      return first && JSON.stringify({items,workouts})===before && lastId===beforeId && fileHandle===null &&
+        localStorage.getItem(RECOVERYKEY)===prior && el('whereNote').textContent.includes('recovery snapshot');
+    } finally { Storage.prototype.setItem=original; window.showOpenFilePicker=picker; storageFailures.delete(RECOVERYKEY); writeLS(KEY,items); }
+  `));
+  check("failed current-file preservation does not replace the previous recovery snapshot", await ev(`
+    const prior=localStorage.getItem(RECOVERYKEY), before=JSON.stringify({items,workouts}), oldHandle=fileHandle;
+    const bad={name:'bad',createWritable:async()=>{throw new Error('disk full')}};
+    fileHandle=bad;
+    try {
+      await importBackup({text:async()=>JSON.stringify({tasks:[{title:'New'}],workouts:[]})});
+      return JSON.stringify({items,workouts})===before && localStorage.getItem(RECOVERYKEY)===prior && fileFailures.has(bad);
+    } finally { fileHandle=oldHandle; fileFailures.delete(bad); updateFileWarning(); }
+  `));
+  check("linked restore snapshot remains independent of subsequent autosaves", await ev(`
+    let disk=''; const oldHandle=fileHandle;
+    const h={name:'current',createWritable:async()=>({write:async(s)=>{disk=s},close:async()=>{}})};
+    fileHandle=h;
+    try {
+      const before=JSON.stringify({tasks:items,workouts});
+      await importBackup({text:async()=>JSON.stringify({tasks:[{title:'Imported'}],workouts:[]})});
+      const recovery=localStorage.getItem(RECOVERYKEY);
+      items[0].title='Edited after import'; save(); await flushAutosaves(); await writeQueue;
+      const snap=JSON.parse(recovery);
+      return JSON.stringify({tasks:snap.tasks,workouts:snap.workouts})===before &&
+        localStorage.getItem(RECOVERYKEY)===recovery && JSON.parse(disk).tasks[0].title==='Edited after import';
+    } finally { fileHandle=oldHandle; }
+  `));
+  check("edits during a pending preservation write do not replace the recovery snapshot", await ev(`
+    await flushAutosaves(); await writeQueue;
+    fileHandle=null; editing=null; tab='today'; items=[{id:1,title:'Before flush',note:'',done:false,bucket:'today',doneAt:null,repeat:null,date:null}]; workouts=[]; save(); render();
+    const snapshot=localStorage.getItem(RECOVERYKEY);
+    let release, started;
+    const gate=new Promise(r=>release=r), entered=new Promise(r=>started=r);
+    const h={name:'slow',createWritable:async()=>({write:async()=>{},close:async()=>{started(); await gate}})};
+    fileHandle=h;
+    try {
+      const importing=importBackup({text:async()=>JSON.stringify({tasks:[{title:'Imported'}],workouts:[]})});
+      await entered;
+      el('draft').value='Concurrent edit'; el('write').click();
+      release(); await importing;
+      await flushAutosaves(); await writeQueue;
+      return items.some(i=>i.title==='Concurrent edit') && !items.some(i=>i.title==='Imported') &&
+        localStorage.getItem(RECOVERYKEY)===snapshot;
+    } finally { release(); fileHandle=null; }
+  `));
+  check("superseded backup reads cannot replace the winning recovery snapshot", await ev(`
+    fileHandle=null; editing=null; tab='today'; items=[{id:1,title:'Original',note:'',done:false,bucket:'today',doneAt:null,repeat:null,date:null}]; workouts=[]; save(); render();
+    let release, started;
+    const gate=new Promise(r=>release=r), entered=new Promise(r=>started=r);
+    const stale=importBackup({text:async()=>{started(); await gate; return JSON.stringify({tasks:[{title:'Stale'}],workouts:[]})}});
+    await entered;
+    await importBackup({text:async()=>JSON.stringify({tasks:[{title:'Winner'}],workouts:[]})});
+    const snapshot=localStorage.getItem(RECOVERYKEY);
+    release(); await stale;
+    return items[0].title==='Winner' && JSON.parse(snapshot).tasks[0].title==='Original' && localStorage.getItem(RECOVERYKEY)===snapshot;
+  `));
+  check("small nonzero workout values survive manual entry and serialization", await ev(`
+    fileHandle=null; tab='progress'; series=null; workouts=[]; draft={name:'Small',value:'',unit:'',date:'',sets:'',reps:''}; render();
+    el('wVal').value='1e-308'; el('wVal').dispatchEvent(new Event('input')); el('wAdd').click();
+    const ok=workouts.length===1 && workouts[0].value===1e-308 && JSON.parse(payload()).workouts[0].value===1e-308;
+    tab='today'; render(); return ok;
+  `));
+  await ev(`
+    fileHandle=null; editing=null; items=[{id:1,title:'Before restore',note:'',done:false,bucket:'today',doneAt:null,repeat:null,date:null}];
+    workouts=[{id:2,date:'2024-02-29',name:'Before restore',value:12.34,unit:'kg'}]; save();
+    const transfer=new DataTransfer();
+    transfer.items.add(new File([JSON.stringify({tasks:[{title:'After restore'}],workouts:[]})],'backup.json',{type:'application/json'}));
+    el('picker').files=transfer.files; el('picker').dispatchEvent(new Event('change'));
+    await new Promise(r=>setTimeout(r,100)); return 1;
+  `);
+  check("file-input restore creates a complete independent snapshot", await ev(`
+    const s=JSON.parse(localStorage.getItem(RECOVERYKEY));
+    return items[0].title==='After restore' && s.tasks[0].title==='Before restore' && s.workouts[0].value===12.34 && !el('recoverFile').disabled;
+  `));
+  await load();
+  check("recovery option survives closing and reopening the application", await ev(`
+    return !el('recoverFile').disabled && JSON.parse(localStorage.getItem(RECOVERYKEY)).tasks[0].title==='Before restore';
+  `));
+  check("repeated recovery swaps the single snapshot and preserves both states", await ev(`
+    el('recoverFile').click(); await new Promise(r=>setTimeout(r,100));
+    const first=items[0].title==='Before restore' && workouts[0].value===12.34 &&
+      JSON.parse(localStorage.getItem(RECOVERYKEY)).tasks[0].title==='After restore';
+    el('recoverFile').click(); await new Promise(r=>setTimeout(r,100));
+    return first && items[0].title==='After restore' && workouts.length===0 &&
+      JSON.parse(localStorage.getItem(RECOVERYKEY)).tasks[0].title==='Before restore';
+  `));
+  check("recovery storage failure leaves current state and previous snapshot untouched", await ev(`
+    const before=JSON.stringify({items,workouts}), snapshot=localStorage.getItem(RECOVERYKEY), original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(k,v){if(k===RECOVERYKEY) throw new DOMException('Quota','QuotaExceededError'); return original.call(this,k,v)};
+    try {
+      el('recoverFile').click(); await new Promise(r=>setTimeout(r,100));
+      return JSON.stringify({items,workouts})===before && localStorage.getItem(RECOVERYKEY)===snapshot && !el('storageWarning').hidden;
+    } finally { Storage.prototype.setItem=original; }
+  `));
+  check("matching startup reconnection does not replace the previous recovery snapshot", await ev(`
+    const oldRecall=recallHandle, oldHandle=fileHandle, snapshot=localStorage.getItem(RECOVERYKEY);
+    fileHandle=null;
+    const h={name:'matching',queryPermission:async()=> 'granted',getFile:async()=>({text:async()=>payload()})};
+    recallHandle=async()=>h;
+    try { await bootData(); return fileHandle===h && localStorage.getItem(RECOVERYKEY)===snapshot; }
+    finally { recallHandle=oldRecall; fileHandle=oldHandle; }
+  `));
+  await ev(`
+    localStorage.setItem(KEY,JSON.stringify([{id:1,title:'Invalid stored date',date:'2026-00-01'}]));
+    localStorage.setItem(WKEY,JSON.stringify([{id:2,date:'2024-02-29',name:'Invalid stored value',value:null}]));
+    return 1;
+  `);
+  await load();
+  check("invalid existing browser data is protected and exportable without silent replacement", await ev(`
+    const originalTasks=localStorage.getItem(KEY), originalWorkouts=localStorage.getItem(WKEY);
+    const oldURL=URL.createObjectURL, oldClick=HTMLAnchorElement.prototype.click;
+    let blob;
+    URL.createObjectURL=(b)=>{blob=b;return 'blob:test'};
+    HTMLAnchorElement.prototype.click=function(){};
+    try {
+      el('draft').value='Unsaved task'; el('write').click();
+      await importBackup({text:async()=>JSON.stringify({tasks:[{title:'Replacement'}],workouts:[]})});
+      el('exportFile').click();
+      const saved=JSON.parse(await blob.text());
+      return !el('storageWarning').hidden && el('storageWarning').textContent.includes('invalid entries') &&
+        localStorage.getItem(KEY)===originalTasks && localStorage.getItem(WKEY)===originalWorkouts &&
+        saved.tasks[0].date==='2026-00-01' && saved.workouts[0].value===null &&
+        el('whereNote').textContent.includes('Unsaved changes are not included');
+    } finally { URL.createObjectURL=oldURL; HTMLAnchorElement.prototype.click=oldClick; }
+  `));
+  await ev(`localStorage.clear(); return 1`);
+  await load();
+  check("date suffixes and invalid timestamp times reject atomically", await ev(`
+    const before=JSON.stringify({items,workouts}), beforeId=lastId, snapshot=localStorage.getItem(RECOVERYKEY);
+    for (const date of ['2026-12-05INVALID','2026-12-05T25:00:00Z','2026-12-05T12:60:00Z','2026-12-05T12:00:60Z','2026-12-05T12:00:00+24:00','2026-12-05T12:00:00Z\\n']) {
+      for (const data of [{tasks:[{title:'Bad',date}]},{tasks:[{title:'Bad',done:true,doneAt:date}]},{tasks:[],workouts:[{date,value:1}]}]) {
+        await importBackup({text:async()=>JSON.stringify(data)});
+        if(JSON.stringify({items,workouts})!==before || lastId!==beforeId || localStorage.getItem(RECOVERYKEY)!==snapshot) return false;
+      }
+    }
+    return true;
+  `));
+  check("valid legacy timestamp variants normalize without shifting the calendar day", await ev(`
+    const dates=['2024-02-29','2024-02-29T23:59:59.123Z','2024-02-29T00:15:00+05:30','2024-02-29T12:00'];
+    const b=parseBackup(JSON.stringify({tasks:dates.map(date=>({title:'Valid',date,done:true,doneAt:date})),workouts:dates.map(date=>({date,value:1}))}));
+    return b.items.every(i=>i.date==='2024-02-29' && i.doneAt==='2024-02-29') && b.workouts.every(w=>w.date==='2024-02-29');
+  `));
+  for (const [label, raw] of [['malformed JSON','{"broken":'],['object','{"unexpected":1}'],['JSON null','null'],['scalar','42']]) {
+    await ev(`localStorage.clear(); localStorage.setItem(KEY,${JSON.stringify(raw)}); localStorage.setItem(WKEY,${JSON.stringify(raw)}); return 1`);
+    await load();
+    check("protect and export raw stored " + label, await ev(`
+      const beforeT=localStorage.getItem(KEY), beforeW=localStorage.getItem(WKEY);
+      const oldURL=URL.createObjectURL, oldClick=HTMLAnchorElement.prototype.click; let blob;
+      URL.createObjectURL=b=>{blob=b;return 'blob:test'}; HTMLAnchorElement.prototype.click=function(){};
+      try {
+        el('draft').value='Unsaved'; el('write').click();
+        await importBackup({text:async()=>JSON.stringify({tasks:[{title:'Replacement'}],workouts:[]})});
+        el('exportFile').click(); const exported=JSON.parse(await blob.text());
+        let refused=false; try {parseBackup(JSON.stringify(exported))} catch(e){refused=true}
+        return invalidStoredData && !el('storageWarning').hidden && localStorage.getItem(KEY)===beforeT && localStorage.getItem(WKEY)===beforeW &&
+          exported.originalStorage.tasks.raw===beforeT && exported.originalStorage.workouts.raw===beforeW && refused;
+      } finally {URL.createObjectURL=oldURL; HTMLAnchorElement.prototype.click=oldClick;}
+    `));
+  }
+  await ev(`localStorage.clear(); return 1`);
+  await load();
+  check("missing storage is distinct from malformed and unreadable storage", await ev(`
+    const original=Storage.prototype.getItem;
+    if(invalidStoredData || readStoredData(KEY).status!=='missing') return false;
+    Storage.prototype.getItem=function(k){if(k===KEY) throw new Error('denied'); return original.call(this,k)};
+    try {const source=readStoredData(KEY); return source.status==='unreadable' && invalidSource(source,[]);}
+    finally {Storage.prototype.getItem=original;}
+  `));
   await ev(`localStorage.clear(); return 1`);
 } catch (e) {
   check("harness", false, e.message);
