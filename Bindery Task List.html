@@ -416,16 +416,28 @@ const uid = () => {
   return n;
 };
 const bump = (list) => list.forEach((x) => { if (Number.isSafeInteger(x.id) && x.id > lastId) lastId = x.id; });
+// Only numbers and decimal digit strings are eligible for ID preservation.
+// All other IDs follow the existing safe replacement path without coercion.
+function importedId(value) {
+  if (typeof value !== "number" &&
+      !(typeof value === "string" && value.length > 0 && !/[^0-9]/.test(value))) return 0;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 && id <= Date.now() ? id : 0;
+}
 function takeIds(list) {
   const seen = new Set();
-  list.forEach((x) => { const id = Number(x.id); x.id = Number.isSafeInteger(id) && id > 0 && id <= Date.now() && !seen.has(id) ? id : 0; if (x.id) seen.add(x.id); });
+  list.forEach((x) => {
+    const id = importedId(x.id);
+    x.id = id && !seen.has(id) ? id : 0;
+    if (x.id) seen.add(x.id);
+  });
   bump(list.filter((x) => x.id));
   list.forEach((x) => { if (!x.id) x.id = uid(); });
   return list;
 }
 function cleanRepeat(r) {
   if (!Array.isArray(r)) return null;
-  const d = [...new Set(r.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort();
+  const d = [...new Set(r.filter((day) => (typeof day === "number" || (typeof day === "string" && day.length === 1 && /^[0-6]$/.test(day))) && Number.isInteger(Number(day)) && Number(day) >= 0 && Number(day) <= 6).map(Number))].sort();
   return d.length ? d : null;
 }
 // Validate before coercion so a malformed field cannot disappear in a retained row.
@@ -462,13 +474,20 @@ function cleanTasks(list) {
   });
   return takeIds(out);
 }
+// Accept complete decimal numbers, including scientific notation, without partial coercion.
+function parseWorkoutNumber(value) {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string") return NaN;
+  const text = value.trim();
+  if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(text)) return NaN;
+  return Number(text);
+}
 function cleanWorkouts(list) {
   const out = [];
   (Array.isArray(list) ? list : []).forEach((w) => {
     if (!validWorkoutFields(w)) return;
     const date = normalizedDate(w.date);
-    if (w.value == null || (typeof w.value !== "number" && (typeof w.value !== "string" || !w.value.trim()))) return;
-    const value = Number(w.value);
+    const value = parseWorkoutNumber(w.value);
     if (!isISO(date) || !validWorkoutValue(value)) return;
     const o = { id: w.id, date, name: String(w.name || "").trim() || "Session", value, unit: String(w.unit || "").trim() };
     const s = Number(w.sets), r = Number(w.reps);
@@ -1542,15 +1561,15 @@ const stepFor = (unit) => (/^kgs?$/i.test(unit) ? 2.5 : /^lbs?$/i.test(unit) ? 5
 const fmtEntry = (w) => num(w.value) + (w.unit ? " " + w.unit : "") + (w.sets && w.reps ? " · " + w.sets + "×" + w.reps : w.sets ? " · " + w.sets + " sets" : w.reps ? " · " + w.reps + " reps" : "");
 
 function addWorkout(e) {
-  if (!validWorkoutValue(e.value) || !isISO(e.date)) {
-    stamp("Enter a finite workout value and a valid date.");
+  if (!e || !optionalText(e.name) || !optionalText(e.unit) || !validWorkoutValue(e.value) || !isISO(e.date)) {
+    stamp("Enter a finite workout value, valid date and text exercise fields.");
     return false;
   }
   if (!validCount(e.sets) || !validCount(e.reps)) {
     stamp("Enter whole, nonnegative sets and reps within the safe integer range, or leave them blank.");
     return false;
   }
-  const name = canonical(String(e.name).trim() || "Session");
+  const name = canonical((e.name || "").trim() || "Session");
   const prior = workouts.filter((w) => w.name === name);
   const best = prior.length ? Math.max(...prior.map((w) => w.value)) : null;
   const w = { id: uid(), date: e.date, name, value: num(e.value), unit: String(e.unit || "").trim() };
@@ -1573,7 +1592,8 @@ function stepper(value, unitFn, onChange, id) {
   inp.setAttribute("aria-label", "Value");
   inp.oninput = () => onChange(inp.value);
   const bump = (dir) => {
-    const v = parseFloat(inp.value), next = (Number.isFinite(v) ? v : 0) + dir * stepFor(unitFn());
+    const v = inp.value === "" && !inp.validity.badInput ? 0 : parseWorkoutNumber(inp.value);
+    const next = v + dir * stepFor(unitFn());
     if (!validWorkoutValue(next)) { stamp("Enter a finite workout value."); return; }
     inp.value = num(next); onChange(inp.value);
   };
@@ -1597,8 +1617,8 @@ function promptCard() {
   card.appendChild(unit);
   card.appendChild(mk("span", "sp"));
   const go = () => {
-    const v = parseFloat(p.value);
-    if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
+    const v = parseWorkoutNumber(p.value);
+    if (st.inp.validity.badInput || !validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
     if (!addWorkout({ name: p.name, value: v, unit: p.unit, date: localISO(), sets: p.sets, reps: p.reps })) return;
     logPrompt = null; render();
   };
@@ -1816,8 +1836,8 @@ function renderProgress(list) {
   }
   const logBtn = mk("button", "btn"); logBtn.textContent = "Log it"; logBtn.id = "wAdd";
   const doLog = () => {
-    const v = parseFloat(draft.value);
-    if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
+    const v = parseWorkoutNumber(draft.value);
+    if (st.inp.validity.badInput || !validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
     const badCount = [setsIn, repsIn].find((input) => input && (input.validity.badInput || !validCount(input.value)));
     if (badCount) { stamp("Enter whole, nonnegative sets and reps within the safe integer range, or leave them blank."); return badCount.focus(); }
     if (!addWorkout({ name: draft.name.trim() || series || "Session", value: v, unit: draft.unit, date: draft.date || today, sets: ui.sets ? draft.sets : "", reps: ui.sets ? draft.reps : "" })) return;
@@ -1913,8 +1933,8 @@ function sessionEditor(w) {
   const delB = mk("button", "btn ghost"); delB.textContent = "Delete";
   const cancel = mk("button", "btn ghost"); cancel.textContent = "Cancel";
   saveB.onclick = () => {
-    const v = parseFloat(value.value);
-    if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return value.focus(); }
+    const v = parseWorkoutNumber(value.value);
+    if (value.validity.badInput || !validWorkoutValue(v)) { stamp("Enter a finite workout value."); return value.focus(); }
     if (!isISO(date.value)) return date.focus();
     const badCount = [sets, reps].find((input) => input.validity.badInput || !validCount(input.value));
     if (badCount) { stamp("Enter whole, nonnegative sets and reps within the safe integer range, or leave them blank."); return badCount.focus(); }
