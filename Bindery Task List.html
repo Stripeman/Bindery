@@ -321,6 +321,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 <button id="openFile">Use existing file…</button>
 <button id="exportFile">Save a backup copy</button>
 <button id="importFile">Restore from backup…</button>
+<button id="recoverFile">Recover previous data</button>
 </div>
 <div class="where" id="whereNote"></div>
 </div>
@@ -358,28 +359,51 @@ const ICON = {
 };
 
 /* ---------- helpers ---------- */
-const KEY = "bindery.entries.v1", WKEY = "bindery.workouts.v1", UIKEY = "bindery.ui.v1";
+const KEY = "bindery.entries.v1", WKEY = "bindery.workouts.v1", UIKEY = "bindery.ui.v1", RECOVERYKEY = "bindery.recovery.v1";
 const el = (id) => document.getElementById(id);
 const pad2 = (n) => String(n).padStart(2, "0");
-const localISO = (d = new Date()) => d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+const localISO = (d = new Date()) => String(d.getFullYear()).padStart(4, "0") + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
 const parseISO = (s) => new Date(s + "T12:00");
 const addDays = (iso, n) => { const d = parseISO(iso); d.setDate(d.getDate() + n); return localISO(d); };
-const isISO = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const isISO = (s) => {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [year, month, day] = s.split("-").map(Number);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1];
+};
+// Accept date-only values and legacy ISO timestamps, not arbitrary date prefixes.
+function normalizedDate(value) {
+  if (typeof value !== "string") return null;
+  if (value.length === 10 && isISO(value)) return value;
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?$/.exec(value);
+  return match && match[0] === value && isISO(match[1]) ? match[1] : null;
+}
 const shortDate = (iso) => parseISO(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const num = (v) => Math.round(v * 100) / 100;
+const validWorkoutValue = (v) => Number.isFinite(v);
+const num = (v) => {
+  if (Math.abs(v) >= Number.MAX_SAFE_INTEGER / 100) return v;
+  const rounded = Math.round(v * 100) / 100;
+  return rounded === 0 && v !== 0 ? v : rounded;
+};
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const mk = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
 function readLS(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
 const storageFailures = new Set();
+function updateStorageWarning() {
+  const warning = el("storageWarning");
+  warning.hidden = storageFailures.size === 0;
+  warning.textContent = storageFailures.has("invalid-data")
+    ? "Stored data contains invalid entries. Changes cannot be saved; export a backup copy of the original data."
+    : storageFailures.size ? "Couldn't save changes or settings in this browser. Free up storage or save a backup copy." : "";
+}
 function writeLS(k, v) {
   try { localStorage.setItem(k, JSON.stringify(v)); storageFailures.delete(k); }
   catch (e) { storageFailures.add(k); }
-  const warning = el("storageWarning");
-  warning.hidden = storageFailures.size === 0;
-  warning.textContent = storageFailures.size ? "Couldn't save changes or settings in this browser. Free up storage or save a backup copy." : "";
+  updateStorageWarning();
   return !storageFailures.has(k);
 }
 
@@ -404,29 +428,50 @@ function cleanRepeat(r) {
   const d = [...new Set(r.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort();
   return d.length ? d : null;
 }
+// Validate before coercion so a malformed field cannot disappear in a retained row.
+// Missing optional legacy fields, valid numeric strings and safe ID repair remain supported.
+const optionalText = (v) => v == null || typeof v === "string";
+const validRepeat = (v) => v == null || (Array.isArray(v) && v.every((day) =>
+  (typeof day === "number" || (typeof day === "string" && /^[0-6]$/.test(day) && day.length === 1)) &&
+  Number.isInteger(Number(day)) && Number(day) >= 0 && Number(day) <= 6));
+const validCount = (v) => v == null || v === "" ||
+  ((typeof v === "number" || (typeof v === "string" && /^\d+$/.test(v) && v.trim() === v && !/\s/.test(v))) &&
+   Number.isSafeInteger(Number(v)) && Number(v) >= 0);
+function validTaskFields(i) {
+  return i !== null && typeof i === "object" && !Array.isArray(i) &&
+    typeof i.title === "string" && optionalText(i.note) &&
+    (i.done == null || typeof i.done === "boolean") &&
+    (i.bucket == null || i.bucket === "today" || i.bucket === "later") &&
+    validRepeat(i.repeat) &&
+    (i.done === true || i.doneAt == null || i.doneAt === "");
+}
+function validWorkoutFields(w) {
+  return w !== null && typeof w === "object" && !Array.isArray(w) &&
+    optionalText(w.name) && optionalText(w.unit) && validCount(w.sets) && validCount(w.reps);
+}
 function cleanTasks(list) {
   const out = [];
   (Array.isArray(list) ? list : []).forEach((i) => {
-    if (!i || typeof i !== "object") return;
+    if (!validTaskFields(i)) return;
     const title = String(i.title || "").trim();
     if (!title) return;
-    const done = !!i.done, at = String(i.doneAt || "").slice(0, 10);
-    out.push({ id: i.id, title, note: String(i.note || ""), done, bucket: i.bucket === "later" ? "later" : "today", doneAt: done && isISO(at) ? at : null, repeat: cleanRepeat(i.repeat), date: isISO(i.date) ? i.date : null });
+    const done = !!i.done, at = normalizedDate(i.doneAt), date = normalizedDate(i.date);
+    if ((i.doneAt != null && i.doneAt !== "" && at === null) ||
+        (i.date != null && i.date !== "" && date === null)) return;
+    out.push({ id: i.id, title, note: String(i.note || ""), done, bucket: i.bucket === "later" ? "later" : "today", doneAt: done ? at : null, repeat: cleanRepeat(i.repeat), date });
   });
   return takeIds(out);
 }
 function cleanWorkouts(list) {
   const out = [];
   (Array.isArray(list) ? list : []).forEach((w) => {
-    if (!w || typeof w !== "object") return;
-    const date = String(w.date || "").slice(0, 10), value = Number(w.value);
-    if (!isISO(date) || !Number.isFinite(value)) return;
-    const [year, month, day] = date.split("-").map(Number);
-    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
-    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    if (month < 1 || month > 12 || day < 1 || day > days[month - 1]) return;
+    if (!validWorkoutFields(w)) return;
+    const date = normalizedDate(w.date);
+    if (w.value == null || (typeof w.value !== "number" && (typeof w.value !== "string" || !w.value.trim()))) return;
+    const value = Number(w.value);
+    if (!isISO(date) || !validWorkoutValue(value)) return;
     const o = { id: w.id, date, name: String(w.name || "").trim() || "Session", value, unit: String(w.unit || "").trim() };
-    const s = parseInt(w.sets, 10), r = parseInt(w.reps, 10);
+    const s = Number(w.sets), r = Number(w.reps);
     if (s > 0) o.sets = s;
     if (r > 0) o.reps = r;
     out.push(o);
@@ -435,8 +480,24 @@ function cleanWorkouts(list) {
 }
 
 /* ---------- state ---------- */
-let items = cleanTasks(readLS(KEY));
-let workouts = cleanWorkouts(readLS(WKEY));
+function readStoredData(key) {
+  let raw;
+  try { raw = localStorage.getItem(key); }
+  catch (e) { return { status: "unreadable", raw: null, value: null }; }
+  if (raw === null) return { status: "missing", raw, value: null };
+  try {
+    const value = JSON.parse(raw);
+    return { status: Array.isArray(value) ? "array" : "invalid", raw, value };
+  } catch (e) { return { status: "invalid", raw, value: null }; }
+}
+const taskSource = readStoredData(KEY), workoutSource = readStoredData(WKEY);
+const initialTasks = taskSource.value, initialWorkouts = workoutSource.value;
+let items = cleanTasks(initialTasks);
+let workouts = cleanWorkouts(initialWorkouts);
+const invalidSource = (source, cleaned) => source.status !== "missing" &&
+  (source.status !== "array" || cleaned.length !== source.value.length);
+const invalidStoredData = invalidSource(taskSource, items) || invalidSource(workoutSource, workouts);
+if (invalidStoredData) { storageFailures.add("invalid-data"); updateStorageWarning(); }
 const ui = Object.assign({ later: false, done: false, earlier: false, sets: false, theme: "auto", accent: "vermilion", bg: "cream" }, readLS(UIKEY) || {});
 const saveUI = () => writeLS(UIKEY, ui);
 let tab = "today", editing = null, tray = null, logPrompt = null, series = null, selPoint = null;
@@ -448,6 +509,7 @@ let dataRevision = 0, selectionEpoch = 0, restoreEpoch = 0, commitInProgress = f
 const pendingCompletions = new Set();
 function save() {
   dataRevision++;
+  if (invalidStoredData) return false;
   const itemsSaved = writeLS(KEY, items);
   const workoutsSaved = writeLS(WKEY, workouts);
   if (fileHandle) scheduleLinkedAutosave(fileHandle, payload());
@@ -713,6 +775,10 @@ function operationReady(op) {
 }
 async function preserveCurrent(op, requireBrowser = true) {
   if (!operationReady(op)) return false;
+  if (invalidStoredData) {
+    stamp("Stored data contains invalid entries. Export the original data before changing files or restoring.");
+    return false;
+  }
   if (op.handle) {
     if (!await writeLinkedFile(op.handle, payload())) return false;
   } else if (requireBrowser) {
@@ -724,9 +790,18 @@ async function preserveCurrent(op, requireBrowser = true) {
   }
   return operationReady(op);
 }
+function preserveRecovery() {
+  const snapshot = JSON.parse(payload());
+  if (!writeLS(RECOVERYKEY, snapshot)) {
+    stamp("Could not preserve a recovery snapshot. Save a backup copy before restoring.");
+    return false;
+  }
+  el("recoverFile").disabled = false;
+  return true;
+}
 function parseBackup(text) {
   const data = JSON.parse(text);
-  if (!data || typeof data !== "object") throw new Error("bad file");
+  if (!data || typeof data !== "object" || Object.hasOwn(data, "originalStorage")) throw new Error("bad file");
   const list = Array.isArray(data) ? data : data.tasks;
   if (!Array.isArray(list)) throw new Error("bad file");
   const includesWorkouts = !Array.isArray(data) && Object.hasOwn(data, "workouts");
@@ -806,22 +881,10 @@ async function openExisting() {
     if (epoch === selectionEpoch) stamp("That file could not be read; your data and linked file were left unchanged.");
     return;
   }
-  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  if (!await preserveCurrent(op) || !operationReady(op) || !preserveRecovery()) return;
   fileHandle = h;
   restoreBackup(backup);
   keepHandle(h);
-}
-function loadJSON(text) {
-  selectionEpoch++;
-  let backup;
-  try {
-    backup = parseBackup(text);
-  } catch (e) {
-    stamp("That file could not be read; your data was left unchanged.");
-    return false;
-  }
-  restoreBackup(backup);
-  return true;
 }
 async function importBackup(file) {
   if (commitInProgress) return;
@@ -836,16 +899,38 @@ async function importBackup(file) {
     if (op.epoch === selectionEpoch) stamp("That file could not be read; your data was left unchanged.");
     return;
   }
-  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  if (!await preserveCurrent(op) || !operationReady(op) || !preserveRecovery()) return;
+  restoreBackup(backup);
+}
+async function recoverPrevious() {
+  if (commitInProgress) return;
+  const op = beginOperation();
+  if (!operationReady(op)) return;
+  let backup;
+  try {
+    const text = localStorage.getItem(RECOVERYKEY);
+    if (!text) throw new Error("no recovery snapshot");
+    backup = parseBackup(text);
+  } catch (e) {
+    stamp("The recovery snapshot could not be read; your data was left unchanged.");
+    return;
+  }
+  if (!await preserveCurrent(op) || !operationReady(op) || !preserveRecovery()) return;
   restoreBackup(backup);
 }
 function exportCopy() {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([payload()], { type: "application/json" }));
-  a.download = "bindery-tasks.json";
+  const text = invalidStoredData ? JSON.stringify({ app: "Bindery", version: 3,
+    tasks: initialTasks ?? [], workouts: initialWorkouts ?? [],
+    originalStorage: { tasks: { status: taskSource.status, raw: taskSource.raw },
+      workouts: { status: workoutSource.status, raw: workoutSource.raw } }
+  }, null, 2) : payload();
+  a.href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  a.download = invalidStoredData ? "bindery-original-storage.json" : "bindery-tasks.json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  stamp("Backup copy saved to your downloads.");
+  stamp(invalidStoredData ? "Original stored data exported. Unsaved changes are not included." +
+    (taskSource.status === "unreadable" || workoutSource.status === "unreadable" ? " Unreadable storage could not be captured." : "") : "Backup copy saved to your downloads.");
 }
 async function bootData() {
   if (!FS_OK) {
@@ -857,6 +942,7 @@ async function bootData() {
   const op = beginOperation();
   startupOperation = op;
   try {
+    if (invalidStoredData) return;
     const h = await recallHandle();
     if (!currentOperation(op)) return;
     if (!h) return stamp("No data file linked yet — tasks are kept in this browser only.");
@@ -873,11 +959,12 @@ async function bootData() {
     const browserTasks = items.map((item) => ({ ...item }));
     rolloverTasks(backup.items, today);
     rolloverTasks(browserTasks, today);
-    if ((readLS(KEY) !== null || readLS(WKEY) !== null) &&
-        (JSON.stringify(backup.items) !== JSON.stringify(browserTasks) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts))) {
+    const different = JSON.stringify(backup.items) !== JSON.stringify(browserTasks) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts);
+    if ((readLS(KEY) !== null || readLS(WKEY) !== null) && different) {
       stamp("Browser data differs from the linked file. Use “Use existing file…” to reconnect, or save a backup copy.");
       return;
     }
+    if (different && !preserveRecovery()) return;
     fileHandle = h;
     restoreBackup(backup);
     dayTick();
@@ -1455,6 +1542,10 @@ const stepFor = (unit) => (/^kgs?$/i.test(unit) ? 2.5 : /^lbs?$/i.test(unit) ? 5
 const fmtEntry = (w) => num(w.value) + (w.unit ? " " + w.unit : "") + (w.sets && w.reps ? " · " + w.sets + "×" + w.reps : w.sets ? " · " + w.sets + " sets" : w.reps ? " · " + w.reps + " reps" : "");
 
 function addWorkout(e) {
+  if (!validWorkoutValue(e.value) || !isISO(e.date)) {
+    stamp("Enter a finite workout value and a valid date.");
+    return false;
+  }
   const name = canonical(String(e.name).trim() || "Session");
   const prior = workouts.filter((w) => w.name === name);
   const best = prior.length ? Math.max(...prior.map((w) => w.value)) : null;
@@ -1467,6 +1558,7 @@ function addWorkout(e) {
   save();
   const label = name + " " + fmtEntry(w);
   toast((best !== null && w.value > best ? "New best · " : "Logged · ") + label, "Undo", () => { workouts = workouts.filter((x) => x.id !== w.id); save(); render(); });
+  return true;
 }
 
 /* a value field with − / + buttons; onChange receives the new string */
@@ -1476,7 +1568,11 @@ function stepper(value, unitFn, onChange, id) {
   inp.type = "number"; inp.inputMode = "decimal"; inp.step = "any"; inp.value = value; if (id) inp.id = id;
   inp.setAttribute("aria-label", "Value");
   inp.oninput = () => onChange(inp.value);
-  const bump = (dir) => { const v = parseFloat(inp.value); inp.value = num((Number.isFinite(v) ? v : 0) + dir * stepFor(unitFn())); onChange(inp.value); };
+  const bump = (dir) => {
+    const v = parseFloat(inp.value), next = (Number.isFinite(v) ? v : 0) + dir * stepFor(unitFn());
+    if (!validWorkoutValue(next)) { stamp("Enter a finite workout value."); return; }
+    inp.value = num(next); onChange(inp.value);
+  };
   const minus = mk("button", "step", "−"), plus = mk("button", "step", "+");
   minus.type = plus.type = "button";
   minus.setAttribute("aria-label", "Decrease"); plus.setAttribute("aria-label", "Increase");
@@ -1498,7 +1594,7 @@ function promptCard() {
   card.appendChild(mk("span", "sp"));
   const go = () => {
     const v = parseFloat(p.value);
-    if (!Number.isFinite(v)) return st.inp.focus();
+    if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
     addWorkout({ name: p.name, value: v, unit: p.unit, date: localISO(), sets: p.sets, reps: p.reps });
     logPrompt = null; render();
   };
@@ -1717,7 +1813,7 @@ function renderProgress(list) {
   const logBtn = mk("button", "btn"); logBtn.textContent = "Log it"; logBtn.id = "wAdd";
   const doLog = () => {
     const v = parseFloat(draft.value);
-    if (!Number.isFinite(v)) return st.inp.focus();
+    if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
     addWorkout({ name: draft.name.trim() || series || "Session", value: v, unit: draft.unit, date: draft.date || today, sets: ui.sets ? draft.sets : "", reps: ui.sets ? draft.reps : "" });
     draft.name = series;
     selPoint = null;
@@ -1760,11 +1856,12 @@ function renderProgress(list) {
   }
   const first = data[0], last = data[data.length - 1];
   const best = data.reduce((m, w) => (w.value > m.value ? w : m), data[0]);
-  const delta = num(last.value - first.value);
+  const difference = last.value - first.value;
+  const delta = Number.isFinite(difference) ? num(difference) : null;
   const unit = last.unit ? " " + esc(last.unit) : "";
   list.appendChild(mk("div", "stat",
     '<div><span class="n">' + num(last.value) + '</span><span class="k">Latest' + unit + "</span></div>" +
-    '<div><span class="n">' + (delta >= 0 ? "+" : "") + delta + '</span><span class="k">' + (data.length > 1 ? "Since " + esc(shortDate(first.date)) : "Change") + "</span></div>" +
+    '<div><span class="n">' + (delta === null ? "—" : (delta >= 0 ? "+" : "") + delta) + '</span><span class="k">' + (data.length > 1 ? "Since " + esc(shortDate(first.date)) : "Change") + "</span></div>" +
     '<div><span class="n">' + num(best.value) + '</span><span class="k">Best</span></div>' +
     '<div><span class="n">' + pad2(data.length) + '</span><span class="k">Entries</span></div>'));
   const perDay = [];
@@ -1811,7 +1908,7 @@ function sessionEditor(w) {
   const cancel = mk("button", "btn ghost"); cancel.textContent = "Cancel";
   saveB.onclick = () => {
     const v = parseFloat(value.value);
-    if (!Number.isFinite(v)) return value.focus();
+    if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return value.focus(); }
     if (!isISO(date.value)) return date.focus();
     w.name = canonical(name.value.trim() || w.name); w.date = date.value; w.value = num(v); w.unit = unit.value.trim();
     const s = parseInt(sets.value, 10), r = parseInt(reps.value, 10);
@@ -1842,8 +1939,9 @@ function lineChart(data, dom) {
   chartW = W;
   const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": series + " progress chart" });
   const vals = data.map((d) => d.value);
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  if (hi === lo) { hi = lo + 1; lo = lo - 1; }
+  const scale = Math.max(1, ...vals.map(Math.abs));
+  let lo = Math.min(...vals.map((v) => v / scale)), hi = Math.max(...vals.map((v) => v / scale));
+  if (hi === lo) { const gap = Math.max(1 / scale, 0.01); hi += gap; lo -= gap; }
   const pad = (hi - lo) * 0.15; lo -= pad; hi += pad;
   const t = data.map((d) => parseISO(d.date).getTime());
   /* x axis spans the chosen range (or first→last entry for all time) */
@@ -1854,15 +1952,16 @@ function lineChart(data, dom) {
   for (let g = 0; g <= 3; g++) {
     const v = lo + ((hi - lo) * g) / 3;
     svg.appendChild(svgEl("line", { x1: padL, x2: W - padR, y1: y(v), y2: y(v), class: "g-grid", "stroke-dasharray": g === 0 ? "" : "2 4" }));
-    svg.appendChild(svgEl("text", { x: 0, y: y(v) + 3, class: "lbl" })).textContent = Math.round(v * 10) / 10;
+    const label = v * scale;
+    svg.appendChild(svgEl("text", { x: 0, y: y(v) + 3, class: "lbl" })).textContent = Number.isFinite(label) ? num(label) : "—";
   }
-  const pts = data.map((d, i) => x(i) + "," + y(d.value)).join(" ");
+  const pts = data.map((d, i) => x(i) + "," + y(d.value / scale)).join(" ");
   svg.appendChild(svgEl("polygon", { points: x(0) + "," + (H - padB) + " " + pts + " " + x(data.length - 1) + "," + (H - padB), class: "g-area" }));
   svg.appendChild(svgEl("polyline", { points: pts, class: "g-path" }));
   if (selPoint != null && selPoint >= data.length) selPoint = null;
   data.forEach((d, i) => {
-    svg.appendChild(svgEl("circle", { cx: x(i), cy: y(d.value), r: selPoint === i ? 4.6 : 3.4, class: "g-dot" + (selPoint === i ? " on" : "") }));
-    const hit = svgEl("circle", { cx: x(i), cy: y(d.value), r: 13, class: "g-hit", tabindex: 0, role: "button", "aria-label": shortDate(d.date) + ": " + fmtEntry(d) });
+    svg.appendChild(svgEl("circle", { cx: x(i), cy: y(d.value / scale), r: selPoint === i ? 4.6 : 3.4, class: "g-dot" + (selPoint === i ? " on" : "") }));
+    const hit = svgEl("circle", { cx: x(i), cy: y(d.value / scale), r: 13, class: "g-hit", tabindex: 0, role: "button", "aria-label": shortDate(d.date) + ": " + fmtEntry(d) });
     hit.onclick = () => { selPoint = selPoint === i ? null : i; render(); };
     hit.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); hit.onclick(); } };
     svg.appendChild(hit);
@@ -1870,7 +1969,7 @@ function lineChart(data, dom) {
   if (selPoint != null) {
     const d = data[selPoint], px = x(selPoint);
     const anchor = px < 70 ? "start" : px > W - 70 ? "end" : "middle";
-    svg.appendChild(svgEl("text", { x: px, y: Math.max(11, y(d.value) - 11), class: "g-sel", "text-anchor": anchor })).textContent = fmtEntry(d) + " · " + shortDate(d.date);
+    svg.appendChild(svgEl("text", { x: px, y: Math.max(11, y(d.value / scale) - 11), class: "g-sel", "text-anchor": anchor })).textContent = fmtEntry(d) + " · " + shortDate(d.date);
   }
   const l0 = dom ? dom[0] : data[0].date, l1 = dom ? dom[1] : data[data.length - 1].date;
   svg.appendChild(svgEl("text", { x: dom ? padL : x(0), y: H - 6, class: "lbl", "text-anchor": "start" })).textContent = dayDate(l0);
@@ -1904,6 +2003,8 @@ el("linkFile").onclick = linkFile;
 el("openFile").onclick = openExisting;
 el("exportFile").onclick = exportCopy;
 el("importFile").onclick = () => { selectionEpoch++; el("picker").click(); };
+el("recoverFile").disabled = readLS(RECOVERYKEY) === null;
+el("recoverFile").onclick = recoverPrevious;
 el("picker").onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = "";

@@ -10,6 +10,7 @@ No semantic-versioned releases or version tags exist in the repository history a
 
 - Added regression coverage for unsafe backup IDs, invalid backups, persistence failures, linked-file races, task rollover, midnight startup, and bounded autosave behavior. [#3](https://github.com/Stripeman/Bindery/pull/3), [#4](https://github.com/Stripeman/Bindery/pull/4)
 - Added project security policy, remediation history, and this changelog.
+- Added one persistent, independent pre-restore recovery snapshot and a recovery action in Data & Backup.
 
 ### Changed
 
@@ -31,8 +32,14 @@ No semantic-versioned releases or version tags exist in the repository history a
 - Prevent stale file selections, edits, completion callbacks, undo actions, drag callbacks, and final file-close operations from replacing or corrupting restored data.
 - Preserve visible browser-storage and linked-file failure warnings, and stop switching files when current data cannot be preserved.
 - Treat aliases of the same file entry consistently when identifying write failures and refuse to restore from the currently linked file before reading it.
+- Reject impossible task dates and invalid workout values atomically, while retaining valid legacy dates and finite values.
+- Prevent rounding and chart arithmetic from turning finite extreme workout values into non-finite persisted data.
+- Protect invalid pre-existing browser data from being silently overwritten and allow its original contents to be exported.
+- Reject malformed legacy timestamp suffixes and protect malformed, non-array or unreadable browser storage; retain raw values in a separate forensic export.
+- Validate known task and workout fields before normalization; reject malformed backups and protect original browser data from silent field loss.
 
 ### Security
 
 - Addressed scanner findings for unsafe imported IDs, backup validation and state changes, ignored storage failures, browser-test debugging-port exposure, file-handle validation, and the browser-test command line. See [Remediation history](docs/REMEDIATION-HISTORY.md) for individual alert identifiers, dispositions, and evidence.
 - The explicitly assessed false positives for dynamic test expressions and the test screenshot output path were dismissed with technical justifications; no other findings were automatically dismissed.
+- Address AI scan alerts #9–#11 with shared calendar validation, a pre-restore recovery snapshot, and safe workout value handling; see the remediation history for scanner disposition and evidence.
