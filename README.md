@@ -15,6 +15,44 @@ A clean, simple task list and workout progress tracker that lives in **one HTML 
 
 Fonts are built into the file, so it looks the same offline.
 
+## Verifying application integrity (SHA-256)
+
+Before opening a downloaded copy, verify that it matches the assessed HTML file. The following checksum identifies the application file from commit [`15c1c20`](https://github.com/Stripeman/Bindery/commit/15c1c20) (December 5, 2026), for which the local browser regression suite reported 227/227 passing and PR #6 CodeQL checks passed. This is a revision-specific checksum, not a claim that subsequent versions have the same hash or that all scanner alerts are closed.
+
+```text
+e2669c264c9a74d8aac95722c318a2b58d1c992c327ea640f96db75f362027e2
+```
+
+Open a terminal in the folder containing `Bindery Task List.html` and run the command for your platform:
+
+**Windows — PowerShell**
+
+```powershell
+Get-FileHash -LiteralPath "Bindery Task List.html" -Algorithm SHA256
+```
+
+**Windows — Command Prompt**
+
+```cmd
+certutil -hashfile "Bindery Task List.html" SHA256
+```
+
+**Linux / Git Bash**
+
+```bash
+sha256sum "Bindery Task List.html"
+```
+
+**macOS**
+
+```bash
+shasum -a 256 "Bindery Task List.html"
+```
+
+Compare the full 64-character hexadecimal result (letter case does not matter) with the expected checksum published through a trusted official repository or assessment report for that exact revision. A match confirms byte-for-byte integrity relative to that checksum; it does not independently prove safety or publisher identity. A mismatch means the file differs: do not open it until the discrepancy is resolved. Download the original raw HTML for the assessed revision, rather than saving a rendered GitHub page or copying its text. Git checkout line-ending conversion, editing or repackaging can also change the checksum. The checksum above was obtained from the maintainer's Windows working copy; if the official raw download differs, verify its bytes and use a separately published checksum for that distribution before relying on it.
+
+For subsequent assessed versions, publish the revision-specific checksum generated from the exact distributed HTML bytes and update this section or the corresponding release assessment. Documentation-only changes do not change the HTML checksum.
+
 ## What it does
 
 ### Today
