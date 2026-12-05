@@ -504,6 +504,40 @@ try {
         JSON.stringify(results)==='[true,false,true]' && !el('fileWarning').hidden;
     } finally { fileHandle=oldHandle; fileFailures.delete(b); updateFileWarning(); }
   `));
+  check("autosaves coalesce to the latest snapshot without merging explicit saves", await ev(`
+    const oldHandle=fileHandle; let writes=[];
+    const handle={name:'autosave',createWritable:async()=>({write:async(s)=>{writes.push(JSON.parse(s).tasks.at(-1).title)},close:async()=>{}})};
+    const task=(title)=>({id:uid(),title,note:'',done:false,bucket:'today',doneAt:null,repeat:null,date:null});
+    try {
+        fileHandle=handle;
+        items.push(task('autosave one')); scheduleLinkedAutosave(handle,payload());
+        items.push(task('autosave two')); scheduleLinkedAutosave(handle,payload());
+        items.push(task('explicit save')); const explicit=writeLinkedFile(handle,payload());
+        const result=await explicit;
+        await flushAutosaves();
+        return result && JSON.stringify(writes)===JSON.stringify(['autosave two','explicit save']);
+    } finally { fileHandle=oldHandle; pendingAutosaves.clear(); clearTimeout(autosaveTimer); }
+  `));
+  check("autosave coalescing preserves explicit write order across targets", await ev(`
+    const oldHandle=fileHandle; let order=[];
+    const a={name:'auto-target',createWritable:async()=>({write:async(s)=>{order.push(['auto',JSON.parse(s).tasks.at(-1).title])},close:async()=>{}})};
+    const b={name:'explicit-target',createWritable:async()=>({write:async(s)=>{order.push(['explicit',JSON.parse(s).tasks.at(-1).title])},close:async()=>{}})};
+    try {
+        scheduleLinkedAutosave(a,JSON.stringify({tasks:[{title:'queued auto'}]}));
+        const explicit=writeLinkedFile(b,JSON.stringify({tasks:[{title:'explicit'}]}));
+        return await explicit && JSON.stringify(order)===JSON.stringify([['auto','queued auto'],['explicit','explicit']]);
+    } finally { fileHandle=oldHandle; pendingAutosaves.clear(); clearTimeout(autosaveTimer); }
+  `));
+  check("successful save through another handle clears same-entry failures only", await ev(`
+    const sameA={fileKey:'same',isSameEntry:async other=>other.fileKey==='same'};
+    const sameB={fileKey:'same',isSameEntry:async other=>other.fileKey==='same',createWritable:async()=>({write:async()=>{},close:async()=>{}})};
+    const other={fileKey:'other'};
+    fileFailures.add(sameA); fileFailures.add(other);
+    try {
+        const ok=await enqueueFileWrite(sameB,'{}');
+        return ok && !fileFailures.has(sameA) && fileFailures.has(other) && !el('fileWarning').hidden;
+    } finally { fileFailures.clear(); updateFileWarning(); }
+  `));
   check("a completed failed autosave is retried and blocks file switching", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
     let attempts=0, read=false;
@@ -527,7 +561,7 @@ try {
     try {
       const opening=openExisting(); await started;
       el('draft').value='Edit during flush'; el('write').click();
-      release(); await opening; await writeQueue;
+      release(); await opening; await flushAutosaves(); await writeQueue;
       return !read && fileHandle===old && items.some(t=>t.title==='Edit during flush') &&
         JSON.parse(content).tasks.some(t=>t.title==='Edit during flush');
     } finally { release(); fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; }
@@ -582,7 +616,7 @@ try {
     try {
       const linking=linkFile(); await started;
       el('draft').value='Edit during new file write'; el('write').click();
-      release(); await linking; await writeQueue;
+      release(); await linking; await flushAutosaves(); await writeQueue;
       return fileHandle===old && aborted && !closed && JSON.parse(content).tasks.some(t=>t.title==='Edit during new file write');
     } finally { release(); fileHandle=oldHandle; keepHandle=oldKeep; window.showSaveFilePicker=oldPicker; }
   `));
@@ -660,13 +694,27 @@ try {
     try { await bootData(); return fileHandle===null && items.some(t=>t.title==='Newer backup') && el('whereNote').textContent.includes('differs'); }
     finally { fileHandle=oldHandle; recallHandle=oldRecall; }
   `));
+  check("startup divergence compares after daily rollover normalization", await ev(`
+    const oldRecall=recallHandle, oldHandle=fileHandle, oldItems=items, oldWorkouts=workouts;
+    const yesterday=addDays(localISO(),-1);
+    const raw={id:123,title:'Daily task',done:true,doneAt:yesterday,repeat:[0,1,2,3,4,5,6]};
+    const handle={name:'rolled',queryPermission:async()=> 'granted',getFile:async()=>({text:async()=>JSON.stringify({tasks:[raw],workouts:[]})})};
+    items=cleanTasks([raw]); workouts=[];
+    rollover(); writeLS(KEY,items); writeLS(WKEY,workouts);
+    fileHandle=null; recallHandle=async()=>handle;
+    try {
+      await bootData();
+      return fileHandle===handle && items.length===1 && !items[0].done && items[0].doneAt===null &&
+        el('whereNote').textContent.includes('Linked to rolled');
+    } finally { items=oldItems; workouts=oldWorkouts; fileHandle=oldHandle; recallHandle=oldRecall; }
+  `));
   check("a valid existing file is restored, linked and saved", await ev(`
     const oldPicker=window.showOpenFilePicker, oldKeep=keepHandle, oldHandle=fileHandle;
     let content='', remembered=null;
     const candidate={name:'valid',getFile:async()=>({text:async()=>JSON.stringify({tasks:[{id:1,title:'Valid existing'}],workouts:[]})}),
       createWritable:async()=>({write:async(s)=>{content=s},close:async()=>{}})};
     fileHandle=null; keepHandle=async(h)=>{remembered=h}; window.showOpenFilePicker=async()=>[candidate];
-    try { await openExisting(); await writeQueue; return fileHandle===candidate && remembered===candidate && items[0].title==='Valid existing' && JSON.parse(content).tasks[0].title==='Valid existing'; }
+    try { await openExisting(); await flushAutosaves(); await writeQueue; return fileHandle===candidate && remembered===candidate && items[0].title==='Valid existing' && JSON.parse(content).tasks[0].title==='Valid existing'; }
     finally { fileHandle=oldHandle; keepHandle=oldKeep; window.showOpenFilePicker=oldPicker; }
   `));
   check("completion callbacks and captured undo actions are invalidated by restore", await ev(`

@@ -444,7 +444,7 @@ function save() {
   dataRevision++;
   const itemsSaved = writeLS(KEY, items);
   const workoutsSaved = writeLS(WKEY, workouts);
-  if (fileHandle) writeLinkedFile();
+  if (fileHandle) scheduleLinkedAutosave(fileHandle, payload());
   return itemsSaved && workoutsSaved;
 }
 
@@ -514,9 +514,11 @@ function repeatLabel(r) {
 }
 /* A finished repeating task comes back once one of its days has arrived since it was done. */
 function rollover() {
-  const today = localISO();
+  return rolloverTasks(items);
+}
+function rolloverTasks(list, today = localISO()) {
   let changed = false;
-  items.forEach((t) => {
+  list.forEach((t) => {
     if (!t.repeat || !t.done || !t.doneAt || t.doneAt >= today) return;
     let d = t.doneAt;
     for (let k = 0; k < 7 && d < today; k++) {
@@ -564,7 +566,20 @@ async function recallHandle() {
 /* Every queued write owns its file and serialized snapshot. */
 let writeQueue = Promise.resolve();
 const fileFailures = new Set();
-function writeLinkedFile(handle = fileHandle, text = payload(), stillValid = null) {
+const pendingAutosaves = new Map();
+let autosaveTimer = null;
+async function sameFileEntry(a, b) {
+  if (a === b) return true;
+  try { if (typeof a.isSameEntry === "function") return await a.isSameEntry(b); } catch (e) {}
+  try { if (typeof b.isSameEntry === "function") return await b.isSameEntry(a); } catch (e) {}
+  return false;
+}
+async function clearFileFailures(handle) {
+  for (const failedHandle of fileFailures) {
+    if (await sameFileEntry(handle, failedHandle)) fileFailures.delete(failedHandle);
+  }
+}
+function enqueueFileWrite(handle, text, stillValid = null) {
   if (!handle) return Promise.resolve(true);
   const task = writeQueue.then(async () => {
     let writable;
@@ -575,7 +590,7 @@ function writeLinkedFile(handle = fileHandle, text = payload(), stillValid = nul
       await writable.write(text);
       if (stillValid && !stillValid()) { await writable.abort(); return false; }
       await writable.close();
-      fileFailures.delete(handle);
+      await clearFileFailures(handle);
       updateFileWarning();
       if (handle === fileHandle) stamp("Saved to " + handle.name + " at " + new Date().toLocaleTimeString());
       return true;
@@ -590,6 +605,22 @@ function writeLinkedFile(handle = fileHandle, text = payload(), stillValid = nul
   });
   writeQueue = task;
   return task;
+}
+function flushAutosaves() {
+  clearTimeout(autosaveTimer); autosaveTimer = null;
+  const pending = [...pendingAutosaves.values()];
+  pendingAutosaves.clear();
+  return Promise.all(pending.map(({ handle, text }) => enqueueFileWrite(handle, text)));
+}
+function scheduleLinkedAutosave(handle, text) {
+  if (!handle) return;
+  pendingAutosaves.set(handle, { handle, text });
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(flushAutosaves, 250);
+}
+function writeLinkedFile(handle = fileHandle, text = payload(), stillValid = null) {
+  flushAutosaves();
+  return enqueueFileWrite(handle, text, stillValid);
 }
 function updateFileWarning() {
   const warning = el("fileWarning");
@@ -655,9 +686,10 @@ function restoreBackup(backup) {
   editing = null; tray = null; logPrompt = null;
   hideToast();
   rollover();
-  const stored = save();
+  save();
   render();
-  stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions." + (stored ? "" : " Browser storage failed; save a backup copy."));
+  stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions." +
+    (storageFailures.size ? " Browser storage failed; save a backup copy." : ""));
 }
 
 async function linkFile() {
@@ -759,6 +791,7 @@ async function bootData() {
     if (!text.trim()) throw new Error("empty file");
     if (!operationReady(op)) return;
     const previousLastId = lastId, backup = parseBackup(text);
+    rolloverTasks(backup.items);
     if ((readLS(KEY) !== null || readLS(WKEY) !== null) &&
         (JSON.stringify(backup.items) !== JSON.stringify(items) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts))) {
       lastId = previousLastId;

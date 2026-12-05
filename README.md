@@ -53,6 +53,8 @@ Backups with invalid task or workout entries are rejected without changing your 
 
 On startup, if the remembered file differs from browser data, Bindery leaves the browser data unchanged and asks you to reconnect the file explicitly. Linked-file writes are queued, but cannot finish after the page is closed. Linked files are not synchronized with other tabs or external editors; avoid editing them elsewhere while Bindery is open.
 
+Rapid edits coalesce into the latest queued autosave; explicit file saves remain ordered separately. Daily repeating-task rollover is normalized before checking whether the remembered file matches browser data.
+
 ## Tests
 
 `tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile and Chrome's debugging pipe, so it does not expose a TCP debugging port and your own data isn't touched.
