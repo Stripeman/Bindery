@@ -67,3 +67,16 @@ These are historical results from the cited revisions; rerun the documented chec
 - All 7 additional review regression checks passed.
 - Review findings R1 and R2 remediated.
 - GitHub scanner verification remains pending.
+
+### PR #5 follow-up review R3
+
+- Medium, data integrity: malformed fields could be normalized away in retained rows, bypassing the stored-data guard.
+- Candidate correction: validate known task and workout fields before coercion, preserve original raw storage on rejection, and reject malformed backup rows atomically. Retain valid legacy normalization and safe ID repair.
+- Six additional regression checks added; execution and scanner verification pending.
+
+### R3 regression validation
+
+- All 223 browser regression checks passed.
+- All 217 previous regression checks retained.
+- All 6 additional R3 regression checks passed.
+- Scanner and PR review verification pending.

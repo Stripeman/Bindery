@@ -428,10 +428,31 @@ function cleanRepeat(r) {
   const d = [...new Set(r.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort();
   return d.length ? d : null;
 }
+// Validate before coercion so a malformed field cannot disappear in a retained row.
+// Missing optional legacy fields, valid numeric strings and safe ID repair remain supported.
+const optionalText = (v) => v == null || typeof v === "string";
+const validRepeat = (v) => v == null || (Array.isArray(v) && v.every((day) =>
+  (typeof day === "number" || (typeof day === "string" && /^[0-6]$/.test(day) && day.length === 1)) &&
+  Number.isInteger(Number(day)) && Number(day) >= 0 && Number(day) <= 6));
+const validCount = (v) => v == null || v === "" ||
+  ((typeof v === "number" || (typeof v === "string" && /^\d+$/.test(v) && v.trim() === v && !/\s/.test(v))) &&
+   Number.isSafeInteger(Number(v)) && Number(v) >= 0);
+function validTaskFields(i) {
+  return i !== null && typeof i === "object" && !Array.isArray(i) &&
+    typeof i.title === "string" && optionalText(i.note) &&
+    (i.done == null || typeof i.done === "boolean") &&
+    (i.bucket == null || i.bucket === "today" || i.bucket === "later") &&
+    validRepeat(i.repeat) &&
+    (i.done === true || i.doneAt == null || i.doneAt === "");
+}
+function validWorkoutFields(w) {
+  return w !== null && typeof w === "object" && !Array.isArray(w) &&
+    optionalText(w.name) && optionalText(w.unit) && validCount(w.sets) && validCount(w.reps);
+}
 function cleanTasks(list) {
   const out = [];
   (Array.isArray(list) ? list : []).forEach((i) => {
-    if (!i || typeof i !== "object") return;
+    if (!validTaskFields(i)) return;
     const title = String(i.title || "").trim();
     if (!title) return;
     const done = !!i.done, at = normalizedDate(i.doneAt), date = normalizedDate(i.date);
@@ -444,13 +465,13 @@ function cleanTasks(list) {
 function cleanWorkouts(list) {
   const out = [];
   (Array.isArray(list) ? list : []).forEach((w) => {
-    if (!w || typeof w !== "object") return;
+    if (!validWorkoutFields(w)) return;
     const date = normalizedDate(w.date);
     if (w.value == null || (typeof w.value !== "number" && (typeof w.value !== "string" || !w.value.trim()))) return;
     const value = Number(w.value);
     if (!isISO(date) || !validWorkoutValue(value)) return;
     const o = { id: w.id, date, name: String(w.name || "").trim() || "Session", value, unit: String(w.unit || "").trim() };
-    const s = parseInt(w.sets, 10), r = parseInt(w.reps, 10);
+    const s = Number(w.sets), r = Number(w.reps);
     if (s > 0) o.sets = s;
     if (r > 0) o.reps = r;
     out.push(o);

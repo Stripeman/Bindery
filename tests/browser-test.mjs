@@ -1610,6 +1610,55 @@ try {
     try {const source=readStoredData(KEY); return source.status==='unreadable' && invalidSource(source,[]);}
     finally {Storage.prototype.getItem=original;}
   `));
+  for (const [label, taskFields, workoutFields] of [
+    ['invalid repeat days', {repeat:[1,8]}, {}],
+    ['invalid task fields', {bucket:'invalid',done:'false',note:{text:'note'}}, {}],
+    ['invalid workout counts', {}, {sets:'3abc',reps:2.5}],
+    ['invalid workout text', {}, {name:{label:'Bench'},unit:[]}]
+  ]) {
+    await ev(`localStorage.clear(); localStorage.setItem(KEY,JSON.stringify([{id:1,title:'Stored task',...${JSON.stringify(taskFields)}}])); localStorage.setItem(WKEY,JSON.stringify([{id:2,date:'2024-02-29',value:1,...${JSON.stringify(workoutFields)}}])); return 1`);
+    await load();
+    check("protect and export stored " + label, await ev(`
+      const beforeT=localStorage.getItem(KEY), beforeW=localStorage.getItem(WKEY), beforeRecovery=localStorage.getItem(RECOVERYKEY);
+      const oldURL=URL.createObjectURL, oldClick=HTMLAnchorElement.prototype.click; let blob;
+      URL.createObjectURL=b=>{blob=b;return 'blob:test'}; HTMLAnchorElement.prototype.click=function(){};
+      try {
+        el('draft').value='Unsaved task'; el('write').click();
+        await importBackup({text:async()=>JSON.stringify({tasks:[{title:'Replacement'}],workouts:[]})});
+        el('exportFile').click(); const exported=JSON.parse(await blob.text());
+        return invalidStoredData && !el('storageWarning').hidden &&
+          localStorage.getItem(KEY)===beforeT && localStorage.getItem(WKEY)===beforeW &&
+          localStorage.getItem(RECOVERYKEY)===beforeRecovery &&
+          exported.originalStorage.tasks.raw===beforeT && exported.originalStorage.workouts.raw===beforeW;
+      } finally {URL.createObjectURL=oldURL; HTMLAnchorElement.prototype.click=oldClick;}
+    `));
+  }
+  await ev(`localStorage.clear(); return 1`);
+  await load();
+  check("malformed known fields reject backups atomically", await ev(`
+    const before=JSON.stringify({items,workouts}), beforeId=lastId, snapshot=localStorage.getItem(RECOVERYKEY);
+    const tasks=[{repeat:[1,8]},{repeat:[null]},{repeat:[true]},{repeat:'1'},{bucket:'bad'},{done:'false'},{note:{}},{title:42},{done:false,doneAt:'2024-02-29'}];
+    const sessions=[{sets:'3abc'},{reps:2.5},{sets:-1},{reps:true},{sets:1e30},{name:{}},{unit:[]}];
+    for (const data of [...tasks.map(fields=>({tasks:[{title:'Task',...fields}],workouts:[]})),...sessions.map(fields=>({tasks:[],workouts:[{date:'2024-02-29',value:1,...fields}]}))]) {
+      let refused=false; try {parseBackup(JSON.stringify(data))} catch(e){refused=true}
+      if(!refused) return false;
+      await importBackup({text:async()=>JSON.stringify(data)});
+      if(JSON.stringify({items,workouts})!==before || lastId!==beforeId || localStorage.getItem(RECOVERYKEY)!==snapshot) return false;
+    }
+    return true;
+  `));
+  await ev(`
+    localStorage.setItem(KEY,JSON.stringify([{id:1,title:' Legacy ',repeat:['1',1,3],date:'2024-02-29T12:00:00Z'},{id:1,title:'Defaults'}]));
+    localStorage.setItem(WKEY,JSON.stringify([{id:2,date:'2024-02-29T12:00:00Z',value:'12.5',sets:'03',reps:5},{id:2,date:'2024-02-29',value:1}])); return 1;
+  `);
+  await load();
+  check("valid legacy field normalization and ID repair remain supported", await ev(`
+    if(invalidStoredData || items.length!==2 || workouts.length!==2) return false;
+    if(items[0].title!=='Legacy' || items[0].date!=='2024-02-29' || JSON.stringify(items[0].repeat)!=='[1,3]') return false;
+    if(workouts[0].value!==12.5 || workouts[0].sets!==3 || workouts[0].reps!==5 || workouts[1].name!=='Session') return false;
+    if(new Set(items.map(x=>x.id)).size!==2 || new Set(workouts.map(x=>x.id)).size!==2) return false;
+    return save() && JSON.parse(localStorage.getItem(KEY)).length===2 && JSON.parse(localStorage.getItem(WKEY)).length===2;
+  `));
   await ev(`localStorage.clear(); return 1`);
 } catch (e) {
   check("harness", false, e.message);

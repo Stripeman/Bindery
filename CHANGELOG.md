@@ -36,6 +36,7 @@ No semantic-versioned releases or version tags exist in the repository history a
 - Prevent rounding and chart arithmetic from turning finite extreme workout values into non-finite persisted data.
 - Protect invalid pre-existing browser data from being silently overwritten and allow its original contents to be exported.
 - Reject malformed legacy timestamp suffixes and protect malformed, non-array or unreadable browser storage; retain raw values in a separate forensic export.
+- Validate known task and workout fields before normalization; reject malformed backups and protect original browser data from silent field loss.
 
 ### Security
 
