@@ -97,3 +97,10 @@ These are historical results from the cited revisions; rerun the documented chec
 - Final read-only code review: no actionable code defects.
 - PR CodeQL checks passed with no open branch alerts.
 - Post-merge AI scanner verification remains pending.
+
+### Post-merge scan and alert #13
+
+- The maintainer's main-branch scan showed 11 closed alerts and one new low-severity CWE-20 alert (#13), at the imported ID conversion. Alert #12 was closed.
+- Candidate remediation: preserve only valid numeric or decimal-digit string IDs; safely replace other IDs without coercing objects, arrays or booleans. Retain duplicate-ID repair and range checks.
+- Related input review: filter repeat-day types before coercion, parse complete decimal workout values consistently across import and manual entry, and reject malformed manual exercise text fields before mutation.
+- The complete alert narrative was not supplied. The existing 227-test suite is unchanged; no regression run was requested for this candidate. Scanner verification pending.
