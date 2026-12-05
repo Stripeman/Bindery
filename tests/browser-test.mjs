@@ -670,6 +670,128 @@ try {
         return await explicit && JSON.stringify(order)===JSON.stringify([['auto','queued auto'],['explicit','explicit']]);
     } finally { fileHandle=oldHandle; pendingAutosaves.clear(); clearTimeout(autosaveTimer); }
   `));
+  check("slow autosaves keep one pending snapshot through hundreds of edits", await ev(`
+    const oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let release, entered, first=true, writes=[], active=0, maxActive=0;
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const handle={name:'slow',createWritable:async()=>({write:async(s)=>{
+      active++; maxActive=Math.max(maxActive,active);
+      if(first){first=false;entered();await gate}
+      writes.push(JSON.parse(s).tasks.at(-1).title); active--;
+    },close:async()=>{}})};
+    fileHandle=handle;
+    try {
+      const task={id:uid(),title:'initial',note:'',done:false,bucket:'today',doneAt:null,repeat:null,date:null};
+      items.push(task); save(); const initial=flushAutosaves(); await started;
+      task.title='edit 0'; save(); const pending=flushAutosaves(); const queued=writeQueue;
+      for(let i=1;i<=500;i++){task.title='edit '+i;save();flushAutosaves()}
+      const bounded=pendingAutosaves.size===1 && writeQueue===queued;
+      release(); await Promise.all([initial,pending]); await writeQueue;
+      return bounded && maxActive===1 && JSON.stringify(writes)===JSON.stringify(['initial','edit 500']) &&
+        pendingAutosaves.size===0;
+    } finally { release(); await flushAutosaves(); await writeQueue; fileHandle=oldHandle; }
+  `));
+  check("explicit barriers preserve snapshots and latest autosave ordering during slow writes", await ev(`
+    const oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let release, entered, first=true, writes=[];
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const handle={name:'barrier',createWritable:async()=>({write:async(s)=>{
+      const title=JSON.parse(s).tasks.at(-1).title;
+      if(first){first=false;entered();await gate} writes.push(title);
+    },close:async()=>{}})};
+    const snap=title=>JSON.stringify({tasks:[{title}]});
+    try {
+      scheduleLinkedAutosave(handle,snap('active')); const firstWrite=flushAutosaves(); await started;
+      scheduleLinkedAutosave(handle,snap('before barrier')); const prior=flushAutosaves();
+      const explicit=writeLinkedFile(handle,snap('explicit'));
+      for(let i=0;i<300;i++){scheduleLinkedAutosave(handle,snap('after '+i));flushAutosaves()}
+      release(); const [,,ok]=await Promise.all([firstWrite,prior,explicit]);
+      await flushAutosaves(); await writeQueue;
+      return ok && JSON.stringify(writes)===JSON.stringify(['active','before barrier','explicit','after 299']);
+    } finally { release(); await flushAutosaves(); await writeQueue; fileHandle=oldHandle; }
+  `));
+  check("updating a queued autosave restarts its debounce when a slow write ends", await ev(`
+    await flushAutosaves(); await writeQueue;
+    let release, entered, first=true, writes=[];
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const handle={name:'debounce',createWritable:async()=>({write:async(s)=>{
+      if(first){first=false;entered();await gate} writes.push(s);
+    },close:async()=>{}})};
+    try {
+      scheduleLinkedAutosave(handle,'active'); const active=flushAutosaves(); await started;
+      scheduleLinkedAutosave(handle,'queued'); const pending=flushAutosaves();
+      scheduleLinkedAutosave(handle,'latest');
+      release(); await active; await new Promise(r=>setTimeout(r,100));
+      const debounced=JSON.stringify(writes)==='["active"]';
+      await pending;
+      return debounced && JSON.stringify(writes)==='["active","latest"]';
+    } finally { release(); await flushAutosaves(); await writeQueue; }
+  `));
+  check("failed slow autosave warns until a pending latest snapshot succeeds", await ev(`
+    const oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let release, entered, releaseRecovery, first=true, content='';
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r), recovery=new Promise(r=>releaseRecovery=r);
+    const handle={name:'recover',createWritable:async()=>({write:async(s)=>{
+      if(first){first=false;entered();await gate;throw new Error('failed')}
+      await recovery; content=s;
+    },close:async()=>{},abort:async()=>{}})};
+    try {
+      scheduleLinkedAutosave(handle,'old'); const active=flushAutosaves(); await started;
+      scheduleLinkedAutosave(handle,'latest'); const pending=flushAutosaves();
+      release(); const firstResult=await active;
+      const warned=!el('fileWarning').hidden;
+      releaseRecovery();
+      const lastResult=await pending; await writeQueue;
+      return !firstResult[0] && warned && lastResult[0] && content==='latest' && !fileFailures.has(handle);
+    } finally { release(); releaseRecovery(); await flushAutosaves(); await writeQueue; fileHandle=oldHandle; fileFailures.delete(handle); updateFileWarning(); }
+  `));
+  check("restoring a backup waits for pending autosaves and preserves the latest old state", await ev(`
+    const oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let release, entered, first=true, writes=[];
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const old={name:'restore-target',createWritable:async()=>({write:async(s)=>{
+      if(first){first=false;entered();await gate} writes.push(JSON.parse(s));
+    },close:async()=>{}})};
+    fileHandle=old;
+    try {
+      el('draft').value='Before slow restore'; el('write').click();
+      const active=flushAutosaves(); await started;
+      const task=items.find(t=>t.title==='Before slow restore');
+      for(let i=0;i<200;i++){task.note='note '+i;save();queueAutosaves()}
+      const restoring=importBackup({text:async()=>JSON.stringify({tasks:[{title:'Restored after slow write'}],workouts:[]})});
+      await new Promise(r=>setTimeout(r,20));
+      const waited=items.includes(task);
+      release(); await Promise.all([active,restoring]); await flushAutosaves(); await writeQueue;
+      const oldSnapshots=writes.filter(w=>w.tasks.some(t=>t.title==='Before slow restore'));
+      return waited && oldSnapshots.length>=2 && oldSnapshots.at(-1).tasks.find(t=>t.title==='Before slow restore').note==='note 199' &&
+        items.length===1 && items[0].title==='Restored after slow write';
+    } finally { release(); await flushAutosaves(); await writeQueue; fileHandle=oldHandle; }
+  `));
+  check("switching files waits for pending autosaves and preserves the latest snapshot on both files", await ev(`
+    const oldHandle=fileHandle, oldPicker=window.showSaveFilePicker, oldKeep=keepHandle;
+    await flushAutosaves(); await writeQueue;
+    let release, entered, first=true, oldContent='', newContent='';
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const old={name:'old',createWritable:async()=>({write:async(s)=>{if(first){first=false;entered();await gate} oldContent=s},close:async()=>{}})};
+    const candidate={name:'new',createWritable:async()=>({write:async(s)=>{newContent=s},close:async()=>{}})};
+    fileHandle=old; keepHandle=async()=>{}; window.showSaveFilePicker=async()=>candidate;
+    try {
+      el('draft').value='Before slow switch'; el('write').click();
+      const active=flushAutosaves(); await started;
+      const task=items.find(t=>t.title==='Before slow switch');
+      for(let i=0;i<200;i++){task.note='note '+i;save();queueAutosaves()}
+      const switching=linkFile(); await new Promise(r=>setTimeout(r,20));
+      const waited=fileHandle===old;
+      release(); await Promise.all([active,switching]); await writeQueue;
+      return waited && fileHandle===candidate &&
+        JSON.parse(oldContent).tasks.find(t=>t.title===task.title).note==='note 199' &&
+        JSON.parse(newContent).tasks.find(t=>t.title===task.title).note==='note 199';
+    } finally { release(); await flushAutosaves(); await writeQueue; fileHandle=oldHandle; keepHandle=oldKeep; window.showSaveFilePicker=oldPicker; }
+  `));
   check("successful save through another handle clears same-entry failures only", await ev(`
     const sameA={fileKey:'same',isSameEntry:async other=>other.fileKey==='same'};
     const sameB={fileKey:'same',isSameEntry:async other=>other.fileKey==='same',createWritable:async()=>({write:async()=>{},close:async()=>{}})};

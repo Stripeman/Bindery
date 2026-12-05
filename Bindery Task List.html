@@ -585,54 +585,88 @@ async function clearFileFailures(handle) {
     if (await sameFileEntry(handle, failedHandle)) fileFailures.delete(failedHandle);
   }
 }
+async function performFileWrite(handle, text, stillValid = null, onCommit = null) {
+  let writable;
+  try {
+    if (stillValid && !stillValid()) return false;
+    writable = await handle.createWritable();
+    if (stillValid && !stillValid()) { await writable.abort(); return false; }
+    await writable.write(text);
+    if (stillValid && !stillValid()) { await writable.abort(); return false; }
+    if (onCommit) setCommitInProgress(true);
+    try {
+      await writable.close();
+      if (onCommit) onCommit();
+    } finally {
+      if (onCommit) setCommitInProgress(false);
+    }
+    await clearFileFailures(handle);
+    updateFileWarning();
+    if (handle === fileHandle) stamp("Saved to " + handle.name + " at " + new Date().toLocaleTimeString());
+    return true;
+  } catch (e) {
+    if (writable && typeof writable.abort === "function") {
+      try { await writable.abort(); } catch (abortError) { /* The write is already reported as failed. */ }
+    }
+    fileFailures.add(handle);
+    updateFileWarning();
+    return false;
+  }
+}
 function enqueueFileWrite(handle, text, stillValid = null, onCommit = null) {
   if (!handle) return Promise.resolve(true);
-  const task = writeQueue.then(async () => {
-    let writable;
-    try {
-      if (stillValid && !stillValid()) return false;
-      writable = await handle.createWritable();
-      if (stillValid && !stillValid()) { await writable.abort(); return false; }
-      await writable.write(text);
-      if (stillValid && !stillValid()) { await writable.abort(); return false; }
-      if (onCommit) setCommitInProgress(true);
-      try {
-        await writable.close();
-        if (onCommit) onCommit();
-      } finally {
-        if (onCommit) setCommitInProgress(false);
-      }
-      await clearFileFailures(handle);
-      updateFileWarning();
-      if (handle === fileHandle) stamp("Saved to " + handle.name + " at " + new Date().toLocaleTimeString());
-      return true;
-    } catch (e) {
-      if (writable && typeof writable.abort === "function") {
-        try { await writable.abort(); } catch (abortError) { /* The write is already reported as failed. */ }
-      }
-      fileFailures.add(handle);
-      updateFileWarning();
-      return false;
-    }
-  });
+  const task = writeQueue.then(() => performFileWrite(handle, text, stillValid, onCommit));
   writeQueue = task;
   return task;
 }
-function flushAutosaves() {
+function queueAutosaves() {
   clearTimeout(autosaveTimer); autosaveTimer = null;
-  const pending = [...pendingAutosaves.values()];
-  pendingAutosaves.clear();
-  return Promise.all(pending.map(({ handle, text }) => enqueueFileWrite(handle, text)));
+  for (const [handle, pending] of pendingAutosaves) {
+    if (!pending.queued) {
+      pending.queued = true;
+      writeQueue = writeQueue.then(async () => {
+        if (pendingAutosaves.get(handle) !== pending) return true;
+        if (pending.readyAt > performance.now()) {
+          pending.queued = false;
+          if (!autosaveTimer) autosaveTimer = setTimeout(queueAutosaves, pending.readyAt - performance.now());
+          return true;
+        }
+        pendingAutosaves.delete(handle);
+        const result = await performFileWrite(handle, pending.text);
+        pending.resolve(result);
+        return result;
+      });
+    }
+  }
+}
+function flushAutosaves() {
+  for (const pending of pendingAutosaves.values()) pending.readyAt = 0;
+  queueAutosaves();
+  return Promise.all([...pendingAutosaves.values()].map((pending) => pending.done));
 }
 function scheduleLinkedAutosave(handle, text) {
   if (!handle) return;
-  pendingAutosaves.set(handle, { handle, text });
+  const pending = pendingAutosaves.get(handle);
+  if (pending) { pending.text = text; pending.readyAt = performance.now() + 250; }
+  else {
+    let resolve;
+    const done = new Promise((r) => { resolve = r; });
+    pendingAutosaves.set(handle, { text, readyAt: performance.now() + 250, queued: false, done, resolve });
+  }
   clearTimeout(autosaveTimer);
-  autosaveTimer = setTimeout(flushAutosaves, 250);
+  autosaveTimer = setTimeout(queueAutosaves, 250);
 }
 function writeLinkedFile(handle = fileHandle, text = payload(), stillValid = null, onCommit = null) {
-  flushAutosaves();
-  return enqueueFileWrite(handle, text, stillValid, onCommit);
+  clearTimeout(autosaveTimer); autosaveTimer = null;
+  /* Seal pending snapshots at the explicit barrier; later edits cannot move ahead of it. */
+  const prior = [...pendingAutosaves].map(([target, pending]) => ({ target, text: pending.text, resolve: pending.resolve }));
+  pendingAutosaves.clear();
+  const task = writeQueue.then(async () => {
+    for (const snapshot of prior) snapshot.resolve(await performFileWrite(snapshot.target, snapshot.text));
+    return handle ? performFileWrite(handle, text, stillValid, onCommit) : true;
+  });
+  writeQueue = task;
+  return task;
 }
 function updateFileWarning() {
   const warning = el("fileWarning");
