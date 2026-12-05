@@ -464,6 +464,37 @@ try {
       return fileHandle===null && items.some(t=>t.title==='Changed while opening') && el('whereNote').textContent.includes('changed');
     } finally { window.showOpenFilePicker=oldPicker; fileHandle=oldHandle; }
   `));
+  check("completion requested during a backup read invalidates it before the animation finishes", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    let release, entered;
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const candidate={name:'candidate',getFile:async()=>({text:async()=>{entered();await gate;return JSON.stringify({tasks:[]})}})};
+    fileHandle=null; window.showOpenFilePicker=async()=>[candidate];
+    try {
+      el('draft').value='Complete while reading'; el('write').click();
+      const task=items.find(t=>t.title==='Complete while reading');
+      const opening=openExisting(); await started;
+      const revision=dataRevision;
+      document.querySelector('.row[data-id="'+task.id+'"] .box').click();
+      const advanced=dataRevision===revision+1 && !task.done;
+      release(); await opening;
+      const retained=fileHandle===null && items.includes(task) && !task.done;
+      await new Promise(r=>setTimeout(r,350));
+      return advanced && retained && task.done && items.includes(task);
+    } finally { release(); window.showOpenFilePicker=oldPicker; fileHandle=oldHandle; }
+  `));
+  check("a pending completion is not discarded by a new backup import", await ev(`
+    const oldHandle=fileHandle; fileHandle=null;
+    try {
+      el('draft').value='Pending completion'; el('write').click();
+      const task=items.find(t=>t.title==='Pending completion');
+      document.querySelector('.row[data-id="'+task.id+'"] .box').click();
+      await importBackup({text:async()=>JSON.stringify({tasks:[]})});
+      const retained=items.includes(task) && !task.done;
+      await new Promise(r=>setTimeout(r,350));
+      return retained && task.done && items.includes(task);
+    } finally { fileHandle=oldHandle; }
+  `));
   check("a failed pending write prevents switching linked files", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
     const previous={name:'previous.json',createWritable:async()=>{throw new Error('write failed')}};
@@ -620,6 +651,110 @@ try {
       return fileHandle===old && aborted && !closed && JSON.parse(content).tasks.some(t=>t.title==='Edit during new file write');
     } finally { release(); fileHandle=oldHandle; keepHandle=oldKeep; window.showSaveFilePicker=oldPicker; }
   `));
+  await ev(`
+    const t=window.commitTest={oldPicker:window.showSaveFilePicker,oldOpen:window.showOpenFilePicker,oldHandle:fileHandle,oldKeep:keepHandle,openCalls:0,saveCalls:0,content:''};
+    t.gate=new Promise(r=>t.release=r); t.started=new Promise(r=>t.entered=r);
+    t.candidate={name:'commit',createWritable:async()=>({write:async(s)=>{t.content=s},close:async()=>{t.entered();await t.gate}})};
+    fileHandle=null; keepHandle=async()=>{};
+    window.showSaveFilePicker=async()=>{t.saveCalls++;return t.candidate};
+    window.showOpenFilePicker=()=>{t.openCalls++;return new Promise(r=>t.resolveOlder=r)};
+    el('tabToday').click();
+    el('draft').value='Undo during commit'; el('write').click();
+    const row=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Undo during commit'));
+    row.querySelector('.act[aria-label="Delete"]').click();
+    el('draft').value='Edit during close'; el('panel').hidden=false;
+    t.olderOpen=openExisting(); t.linking=linkFile(); await t.started;
+    return 1;
+  `);
+  const commitTargets = await ev(`
+    const at=(node)=>{const r=node.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}};
+    return {write:at(el('write')),open:at(el('openFile')),undo:at(el('toastAct'))};
+  `);
+  for (const point of Object.values(commitTargets)) {
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
+  }
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  check("final file close blocks edits, undo, and file selections until linking commits", await ev(`
+    const t=window.commitTest;
+    try {
+      el('write').click(); el('openFile').click(); el('toastAct').click();
+      t.resolveOlder([{name:'superseded',getFile:async()=>({text:async()=>JSON.stringify({tasks:[]})})}]);
+      await t.olderOpen;
+      await Promise.all([linkFile(),openExisting(),importBackup({text:async()=>JSON.stringify({tasks:[]})})]);
+      const blocked=commitInProgress && document.querySelector('main').inert && el('toast').inert &&
+        !el('commitStatus').hidden && t.openCalls===1 && t.saveCalls===1 &&
+        !items.some(i=>i.title==='Edit during close' || i.title==='Undo during commit') && fileHandle===null;
+      t.release(); await t.linking;
+      const linked=fileHandle===t.candidate && !commitInProgress && !document.querySelector('main').inert &&
+        !el('toast').inert && el('commitStatus').hidden && JSON.parse(t.content).tasks.length===items.length;
+      el('toastAct').click(); el('write').click();
+      await flushAutosaves(); await writeQueue;
+      return blocked && linked && items.some(i=>i.title==='Undo during commit') &&
+        items.some(i=>i.title==='Edit during close') && JSON.parse(t.content).tasks.some(i=>i.title==='Edit during close');
+    } finally {
+      t.release(); fileHandle=t.oldHandle; keepHandle=t.oldKeep;
+      window.showSaveFilePicker=t.oldPicker; window.showOpenFilePicker=t.oldOpen; delete window.commitTest;
+    }
+  `));
+  check("a failed final close unlocks the interface and retains the old linked file", await ev(`
+    const oldPicker=window.showSaveFilePicker, oldHandle=fileHandle, oldKeep=keepHandle;
+    let release, entered, aborted=false;
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const old={name:'old',createWritable:async()=>({write:async()=>{},close:async()=>{}})};
+    const candidate={name:'new',createWritable:async()=>({write:async()=>{},close:async()=>{entered();await gate;throw new Error('close failed')},abort:async()=>{aborted=true}})};
+    fileHandle=old; keepHandle=async()=>{}; window.showSaveFilePicker=async()=>candidate;
+    try {
+      const linking=linkFile(); await started;
+      el('draft').value='After failed close'; el('write').click();
+      const blocked=!items.some(i=>i.title==='After failed close') && commitInProgress;
+      release(); await linking;
+      const unlocked=!commitInProgress && !document.querySelector('main').inert && el('commitStatus').hidden;
+      el('write').click(); await flushAutosaves(); await writeQueue;
+      return blocked && unlocked && aborted && fileHandle===old && fileFailures.has(candidate) &&
+        items.some(i=>i.title==='After failed close') && !el('fileWarning').hidden;
+    } finally { release(); fileHandle=oldHandle; keepHandle=oldKeep; window.showSaveFilePicker=oldPicker; fileFailures.delete(candidate); updateFileWarning(); }
+  `));
+  check("daily rollover waits for file commit and then saves to the newly linked file", await ev(`
+    const oldPicker=window.showSaveFilePicker, oldHandle=fileHandle, oldKeep=keepHandle;
+    let release, entered, content='', first=true;
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const candidate={name:'rollover',createWritable:async()=>({write:async(s)=>{content=s},close:async()=>{if(first){first=false;entered();await gate}}})};
+    fileHandle=null; keepHandle=async()=>{}; window.showSaveFilePicker=async()=>candidate;
+    try {
+      const task={id:uid(),title:'Rollover during close',note:'',done:true,bucket:'today',
+        doneAt:addDays(localISO(),-1),repeat:[0,1,2,3,4,5,6],date:null};
+      items.push(task); save(); render();
+      const linking=linkFile(); await started;
+      lastDay=addDays(localISO(),-1);
+      dayTick();
+      const deferred=task.done && lastDay!==localISO();
+      release(); await linking; await flushAutosaves(); await writeQueue;
+      return deferred && !task.done && lastDay===localISO() && fileHandle===candidate &&
+        JSON.parse(content).tasks.some(t=>t.id===task.id && !t.done);
+    } finally { release(); fileHandle=oldHandle; keepHandle=oldKeep; window.showSaveFilePicker=oldPicker; }
+  `));
+  check("a queued editor closure prevents linking until its edit is saved", await ev(`
+    const oldPicker=window.showSaveFilePicker, oldHandle=fileHandle, oldKeep=keepHandle;
+    let writes=0;
+    const candidate={name:'new',createWritable:async()=>{writes++;return {write:async()=>{},close:async()=>{}}}};
+    fileHandle=null; keepHandle=async()=>{}; window.showSaveFilePicker=async()=>candidate;
+    try {
+      el('draft').value='Deferred edit'; el('write').click();
+      const task=items.find(i=>i.title==='Deferred edit');
+      document.querySelector('.row[data-id="'+task.id+'"] .text').click();
+      const input=document.querySelector('.row .edit');
+      input.value='Deferred edit saved'; input.dispatchEvent(new Event('input'));
+      input.blur();
+      editing=null;
+      await linkFile();
+      await new Promise(r=>setTimeout(r,30));
+      return writes===0 && fileHandle===null && task.title==='Deferred edit saved';
+    } finally { fileHandle=oldHandle; keepHandle=oldKeep; window.showSaveFilePicker=oldPicker; editing=null; render(); }
+  `));
   check("handle persistence serializes transactions and reports failures", await ev(`
     const oldIdb=idb;
     let release, started, stored=[];
@@ -723,7 +858,7 @@ try {
     toast('Old action','Undo',()=>{items=[]});
     const staleUndo=el('toastAct').onclick;
     const row=document.querySelector('.row'); row.querySelector('.box').click();
-    await importBackup({text:async()=>JSON.stringify({tasks:[{id:1,title:'After',done:true,doneAt:localISO()}],workouts:[]})});
+    loadJSON(JSON.stringify({tasks:[{id:1,title:'After',done:true,doneAt:localISO()}],workouts:[]}));
     staleUndo();
     await new Promise(r=>setTimeout(r,350));
     return items.length===1 && items[0].title==='After' && items[0].done && el('toast').hidden;
