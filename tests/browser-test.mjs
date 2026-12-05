@@ -1,23 +1,63 @@
 // Drives headless Chrome over CDP to exercise Bindery Task List.html end to end.
 // Usage: node tests/browser-test.mjs "Bindery Task List.html" <output-folder-for-screenshots>
-// Needs Node 22+ (built-in WebSocket) and Google Chrome. Uses a throwaway browser profile, so your real data is untouched.
+// Needs Node 22+ and Google Chrome. Uses a throwaway browser profile, so your real data is untouched.
 import { spawn } from "node:child_process";
 import { writeFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [, , pagePath, outDir] = process.argv;
-const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
-const PORT = 9341;
+const CHROME = process.env.CHROME_PATH || (process.platform === "win32"
+  ? "C:/Program Files/Google/Chrome/Application/chrome.exe"
+  : process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "/usr/bin/google-chrome");
 const profile = mkdtempSync(join(outDir, "prof-"));
-const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "about:blank"], { stdio: "ignore" });
+const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let results = [], errors = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok: !!ok, detail }); console.log((ok ? "PASS " : "FAIL ") + name + (detail ? "  — " + detail : "")); };
 
-let ws, msgId = 0; const pending = new Map();
-function send(method, params = {}) { const id = ++msgId; ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => pending.set(id, { res, rej })); }
+let sessionId, msgId = 0, incoming = "";
+const pending = new Map();
+const pipeWrite = chrome.stdio[3], pipeRead = chrome.stdio[4];
+const failPending = (error) => {
+  for (const request of pending.values()) request.rej(error);
+  pending.clear();
+};
+chrome.on("error", failPending);
+chrome.on("exit", (code, signal) => failPending(new Error(`Chrome exited (${code ?? signal}).`)));
+pipeWrite.on("error", failPending);
+pipeRead.on("error", failPending);
+pipeRead.setEncoding("utf8");
+pipeRead.on("data", (chunk) => {
+  incoming += chunk;
+  let end;
+  while ((end = incoming.indexOf("\0")) !== -1) {
+    const frame = incoming.slice(0, end);
+    incoming = incoming.slice(end + 1);
+    const d = JSON.parse(frame);
+    if (d.id && pending.has(d.id)) {
+      const p = pending.get(d.id); pending.delete(d.id);
+      d.error ? p.rej(new Error(JSON.stringify(d.error))) : p.res(d.result);
+    }
+    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
+    if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push(d.params.args.map((a) => a.value ?? a.description).join(" "));
+    if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !/favicon/.test(d.params.entry.url || "")) errors.push("log: " + d.params.entry.text + " " + (d.params.entry.url || ""));
+  }
+});
+function send(method, params = {}, targetSession = sessionId) {
+  const id = ++msgId;
+  const message = { id, method, params };
+  if (targetSession) message.sessionId = targetSession;
+  return new Promise((res, rej) => {
+    pending.set(id, { res, rej });
+    pipeWrite.write(JSON.stringify(message) + "\0", (error) => {
+      if (error) { pending.delete(id); rej(error); }
+    });
+  });
+}
 async function ev(expr) {
   const r = await send("Runtime.evaluate", { expression: `(async()=>{${expr}})()`, awaitPromise: true, returnByValue: true });
   if (r.exceptionDetails) throw new Error("eval failed: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text) + "\n" + expr);
@@ -27,17 +67,10 @@ async function shot(name) { const r = await send("Page.captureScreenshot", { for
 async function load() { await send("Page.navigate", { url: pathToFileURL(pagePath).href }); await wait(900); }
 
 try {
-  let target;
-  for (let i = 0; i < 40 && !target; i++) { try { const l = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json(); target = l.find((t) => t.type === "page"); } catch (e) {} if (!target) await wait(250); }
-  ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => (ws.onopen = r));
-  ws.onmessage = (m) => {
-    const d = JSON.parse(m.data);
-    if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(JSON.stringify(d.error))) : p.res(d.result); }
-    if (d.method === "Runtime.exceptionThrown") errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text);
-    if (d.method === "Runtime.consoleAPICalled" && d.params.type === "error") errors.push(d.params.args.map((a) => a.value ?? a.description).join(" "));
-    if (d.method === "Log.entryAdded" && d.params.entry.level === "error" && !/favicon/.test(d.params.entry.url || "")) errors.push("log: " + d.params.entry.text + " " + (d.params.entry.url || ""));
-  };
+  const targets = await send("Target.getTargets", {}, null);
+  const target = targets.targetInfos.find((t) => t.type === "page");
+  if (!target) throw new Error("Chrome did not create a page target.");
+  sessionId = (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true }, null)).sessionId;
   await send("Runtime.enable"); await send("Page.enable"); await send("Log.enable");
   await send("Emulation.setTimezoneOverride", { timezoneId: "Europe/Berlin" });
   await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 1000, deviceScaleFactor: 1, mobile: false });
@@ -148,6 +181,44 @@ try {
     workouts: [{ id: Number.MAX_SAFE_INTEGER, date: "2026-11-20", name: "Unsafe workout id", value: 1 }] });
   await ev(`loadJSON(${JSON.stringify(unsafeIdsFile)}); return 1`);
   check("unsafe imported IDs are replaced", await ev(`return Number.isSafeInteger(items[0].id) && items[0].id!==9007199254740992 && Number.isSafeInteger(workouts[0].id) && workouts[0].id!==Number.MAX_SAFE_INTEGER`));
+  check("ID generator refuses unsafe integer exhaustion", await ev(`const old=lastId; lastId=Number.MAX_SAFE_INTEGER; let rejected=false; try{uid()}catch(e){rejected=e instanceof RangeError} lastId=old; return rejected`));
+
+  const invalidBackup = JSON.stringify({
+    tasks: [{ id: 123, title: "Partial replacement" }],
+    workouts: [{ date: "2026-11-20", name: { toString: 1 }, value: 1 }],
+  });
+  check("invalid backup leaves all application and stored data unchanged", await ev(`
+    const beforeItems=JSON.stringify(items), beforeWorkouts=JSON.stringify(workouts);
+    const beforeTaskStore=localStorage.getItem(KEY), beforeWorkoutStore=localStorage.getItem(WKEY), beforeLastId=lastId;
+    const rejected=!loadJSON(${JSON.stringify(invalidBackup)});
+    const malformedWorkouts=!loadJSON(JSON.stringify({tasks:[],workouts:{}}));
+    return rejected && malformedWorkouts && JSON.stringify(items)===beforeItems && JSON.stringify(workouts)===beforeWorkouts &&
+      localStorage.getItem(KEY)===beforeTaskStore && localStorage.getItem(WKEY)===beforeWorkoutStore && lastId===beforeLastId;
+  `));
+  check("invalid existing file stays unlinked and unwritten", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    const currentHandle={name:'current.json'};
+    let writes=0;
+    const invalidHandle={name:'invalid.json',getFile:async()=>({text:async()=>${JSON.stringify(invalidBackup)}}),createWritable:async()=>{writes++;return {write:async()=>{},close:async()=>{}}}};
+    fileHandle=currentHandle;
+    window.showOpenFilePicker=async()=>[invalidHandle];
+    try {
+      await openExisting();
+      return fileHandle===currentHandle && writes===0 && el('whereNote').textContent.includes('left unchanged');
+    } finally { window.showOpenFilePicker=oldPicker; fileHandle=oldHandle; }
+  `));
+  check("invalid persisted file stays unlinked on startup", await ev(`
+    const oldRecall=recallHandle, oldHandle=fileHandle;
+    const invalidHandle={name:'persisted-invalid.json',queryPermission:async()=> 'granted',getFile:async()=>({text:async()=>${JSON.stringify(invalidBackup)}})};
+    recallHandle=async()=>invalidHandle;
+    fileHandle=null;
+    try {
+      await bootData();
+      return FS_OK && fileHandle===null && el('whereNote').textContent.includes('not linked');
+    } finally { recallHandle=oldRecall; fileHandle=oldHandle; }
+  `));
+  check("legacy task-array backup keeps existing workouts", await ev(`const oldWorkouts=workouts; return loadJSON(JSON.stringify([{id:1,title:'Legacy task'}])) && items.length===1 && items[0].title==='Legacy task' && workouts===oldWorkouts`));
+
   await ev(`el('draft').value='Created after unsafe import'; addTask(); addWorkout({name:'Created after unsafe import',value:1,unit:'',date:localISO()}); return 1`);
   await load();
   check("new task and workout IDs stay safe and unique after reload", await ev(`const ids=[...items,...workouts].map(x=>x.id); return ids.every(Number.isSafeInteger) && new Set(ids).size===ids.length`));
@@ -242,8 +313,10 @@ try {
   await ev(`[...document.querySelectorAll('.swatch')].find(b=>b.title==='Indigo').click(); return 1`);
   check("background picker has 5 options", await ev(`return document.querySelectorAll('#bgSwatches .swatch').length===5`));
   await ev(`[...document.querySelectorAll('#bgSwatches .swatch')].find(b=>b.title==='Stone').click(); return 1`);
+  await wait(150);
   check("background colour applies and is remembered", await ev(`return getComputedStyle(document.querySelector('.window')).backgroundColor==='rgb(28, 32, 38)' && JSON.parse(localStorage.getItem('bindery.ui.v1')).bg==='stone'`));
-  check("accent colour applies and is remembered", await ev(`const ui=JSON.parse(localStorage.getItem('bindery.ui.v1')); return getComputedStyle(el('wAdd')).backgroundColor==='rgb(116, 143, 252)' && ui.accent==='indigo' && ui.theme==='dark'`));
+  const accentState = await ev(`const ui=JSON.parse(localStorage.getItem('bindery.ui.v1')); return {color:getComputedStyle(el('wAdd')).backgroundColor,accent:ui.accent,theme:ui.theme,root:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),inline:document.documentElement.style.getPropertyValue('--accent')}`);
+  check("accent colour applies and is remembered", accentState.color==="rgb(116, 143, 252)" && accentState.accent==="indigo" && accentState.theme==="dark", JSON.stringify(accentState));
   await shot("08-settings-dark-indigo");
   await ev(`document.querySelector('#themeSeg [data-v=auto]').click(); document.querySelector('#swatches .swatch').click(); document.querySelector('#bgSwatches .swatch').click(); el('cog').click(); return 1`);
   check("Auto removes the forced theme", await ev(`return !document.documentElement.dataset.theme`));
@@ -362,6 +435,22 @@ try {
   await ev(`el('tabProgress').click(); return 1`);
   check("phone progress: no horizontal scroll", await ev(`return document.documentElement.scrollWidth<=window.innerWidth`));
   await shot("07-phone-progress");
+  check("local storage write failures notify the user", await ev(`
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){if(key===KEY) throw new DOMException('Quota exceeded','QuotaExceededError'); return original.call(this,key,value)};
+    try {
+      items.push({id:uid(),title:'Storage failure test',note:'',done:false,bucket:'today',doneAt:null,repeat:null});
+      save();
+      return el('toastMsg').textContent.includes("Couldn't save changes in this browser");
+    } finally { Storage.prototype.setItem=original; }
+  `));
+  check("settings storage write failures notify the user", await ev(`
+    const original=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){if(key===UIKEY) throw new DOMException('Quota exceeded','QuotaExceededError'); return original.call(this,key,value)};
+    try { saveUI(); return el('toastMsg').textContent.includes("Couldn't save your settings in this browser"); }
+    finally { Storage.prototype.setItem=original; }
+  `));
+  await ev(`save(); return 1`);
   await ev(`localStorage.clear(); return 1`);
 } catch (e) {
   check("harness", false, e.message);
@@ -369,7 +458,7 @@ try {
   check("no console errors or exceptions", errors.length === 0, errors.join(" | "));
   const failed = results.filter((r) => !r.ok).length;
   console.log(`\n${results.length - failed}/${results.length} passed`);
-  try { ws?.close(); } catch (e) {}
+  try { pipeWrite.end(); pipeRead.destroy(); } catch (e) {}
   chrome.kill();
   process.exitCode = failed ? 1 : 0;
 }

@@ -51,7 +51,7 @@ Because browser storage can be cleared, use the ⚙ button to keep a copy:
 
 ## Tests
 
-`tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile, so your own data isn't touched.
+`tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile and Chrome's debugging pipe, so it does not expose a TCP debugging port and your own data isn't touched.
 
 Requirements: Node.js 22 or newer and Google Chrome.
 
@@ -59,7 +59,7 @@ Requirements: Node.js 22 or newer and Google Chrome.
 node tests/browser-test.mjs "Bindery Task List.html" <folder-for-screenshots>
 ```
 
-The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It expects Chrome at `C:/Program Files/Google/Chrome/Application/chrome.exe`; change the `CHROME` constant at the top of the script for other locations.
+The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It checks the platform's standard Chrome location; set `CHROME_PATH` to override it.
 
 ## Credits
 

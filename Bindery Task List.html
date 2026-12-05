@@ -369,12 +369,17 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const mk = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
 function readLS(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
-function writeLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function writeLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
 
 /* IDs: always unique, even when two are made in the same millisecond or a file contains duplicates */
 let lastId = 0;
-const uid = () => { let n = Date.now(); if (n <= lastId) n = lastId + 1; lastId = n; return n; };
-const bump = (list) => list.forEach((x) => { if (x.id > lastId) lastId = x.id; });
+const uid = () => {
+  const n = Math.max(Date.now(), lastId + 1);
+  if (!Number.isSafeInteger(n) || n <= lastId) throw new RangeError("No safe task ID is available.");
+  lastId = n;
+  return n;
+};
+const bump = (list) => list.forEach((x) => { if (Number.isSafeInteger(x.id) && x.id > lastId) lastId = x.id; });
 function takeIds(list) {
   const seen = new Set();
   list.forEach((x) => { const id = Number(x.id); x.id = Number.isSafeInteger(id) && id > 0 && id <= Date.now() && !seen.has(id) ? id : 0; if (x.id) seen.add(x.id); });
@@ -417,7 +422,7 @@ function cleanWorkouts(list) {
 let items = cleanTasks(readLS(KEY));
 let workouts = cleanWorkouts(readLS(WKEY));
 const ui = Object.assign({ later: false, done: false, earlier: false, sets: false, theme: "auto", accent: "vermilion", bg: "cream" }, readLS(UIKEY) || {});
-const saveUI = () => writeLS(UIKEY, ui);
+const saveUI = () => { if (!writeLS(UIKEY, ui)) toast("Couldn't save your settings in this browser."); };
 let tab = "today", editing = null, tray = null, logPrompt = null, series = null, selPoint = null;
 let draft = { name: "", value: "", unit: "", date: "", sets: "", reps: "" };
 let rendering = false, focusAfter = null, lastDay = localISO(), fileHandle = null;
@@ -425,8 +430,9 @@ let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null, range
 
 let fileTimer = null;
 function save() {
-  writeLS(KEY, items);
-  writeLS(WKEY, workouts);
+  const itemsSaved = writeLS(KEY, items);
+  const workoutsSaved = writeLS(WKEY, workouts);
+  if (!itemsSaved || !workoutsSaved) toast("Couldn't save changes in this browser. Free up storage or save a backup copy.");
   if (fileHandle) { clearTimeout(fileTimer); fileTimer = setTimeout(writeLinkedFile, 250); }
 }
 
@@ -545,6 +551,35 @@ async function writeLinkedFile() {
 }
 function stamp(msg) { const w = el("whereNote"); if (w) w.textContent = msg; }
 
+function parseBackup(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object") throw new Error("bad file");
+  const list = Array.isArray(data) ? data : data.tasks;
+  if (!Array.isArray(list)) throw new Error("bad file");
+  const includesWorkouts = !Array.isArray(data) && Object.hasOwn(data, "workouts");
+  if (includesWorkouts && !Array.isArray(data.workouts)) throw new Error("bad file");
+
+  const previousLastId = lastId;
+  try {
+    return {
+      items: cleanTasks(list),
+      workouts: includesWorkouts ? cleanWorkouts(data.workouts) : workouts,
+    };
+  } catch (e) {
+    lastId = previousLastId;
+    throw e;
+  }
+}
+function restoreBackup(backup) {
+  items = backup.items;
+  workouts = backup.workouts;
+  editing = null; tray = null; logPrompt = null;
+  rollover();
+  save();
+  render();
+  stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions.");
+}
+
 async function linkFile() {
   try {
     fileHandle = await window.showSaveFilePicker({ suggestedName: "bindery-tasks.json", types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
@@ -553,26 +588,28 @@ async function linkFile() {
   } catch (e) {}
 }
 async function openExisting() {
+  let h, backup;
   try {
-    const [h] = await window.showOpenFilePicker({ types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
-    fileHandle = h;
-    await keepHandle(h);
-    loadJSON(await (await h.getFile()).text());
-  } catch (e) {}
+    [h] = await window.showOpenFilePicker({ types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
+    backup = parseBackup(await (await h.getFile()).text());
+  } catch (e) {
+    if (e.name !== "AbortError") stamp("That file could not be read; your data and linked file were left unchanged.");
+    return;
+  }
+  fileHandle = h;
+  await keepHandle(h);
+  restoreBackup(backup);
 }
 function loadJSON(text) {
+  let backup;
   try {
-    const data = JSON.parse(text);
-    const list = Array.isArray(data) ? data : data.tasks;
-    if (!Array.isArray(list)) throw new Error("bad file");
-    items = cleanTasks(list);
-    if (Array.isArray(data.workouts)) workouts = cleanWorkouts(data.workouts);
-    editing = null; tray = null; logPrompt = null;
-    rollover();
-    save();
-    render();
-    stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions.");
-  } catch (e) { stamp("That file could not be read."); }
+    backup = parseBackup(text);
+  } catch (e) {
+    stamp("That file could not be read; your data was left unchanged.");
+    return false;
+  }
+  restoreBackup(backup);
+  return true;
 }
 function exportCopy() {
   const a = document.createElement("a");
@@ -596,8 +633,17 @@ async function bootData() {
     stamp("Data file " + h.name + " is linked — open the cog and press “Use existing file…” to reconnect it.");
     return;
   }
+  let backup;
+  try {
+    const text = await (await h.getFile()).text();
+    if (!text.trim()) throw new Error("empty file");
+    backup = parseBackup(text);
+  } catch (e) {
+    stamp("That data file could not be read; it was not linked and your data was left unchanged.");
+    return;
+  }
   fileHandle = h;
-  try { const text = await (await h.getFile()).text(); if (text.trim()) loadJSON(text); } catch (e) {}
+  restoreBackup(backup);
   stamp("Linked to " + h.name + ".");
 }
 
@@ -1595,7 +1641,14 @@ el("linkFile").onclick = linkFile;
 el("openFile").onclick = openExisting;
 el("exportFile").onclick = exportCopy;
 el("importFile").onclick = () => el("picker").click();
-el("picker").onchange = async (e) => { const f = e.target.files[0]; if (f) loadJSON(await f.text()); e.target.value = ""; };
+el("picker").onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  let text;
+  try { text = await f.text(); } catch (e) { stamp("That file could not be read; your data was left unchanged."); return; }
+  loadJSON(text);
+};
 
 /* re-draw the chart when the width changes (not on height-only changes, e.g. a phone keyboard opening) */
 let resizeTimer = null;
