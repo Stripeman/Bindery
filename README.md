@@ -49,6 +49,8 @@ Because browser storage can be cleared, use the ⚙ button to keep a copy:
 - **Link a data file…** (Chrome and Edge): pick a `.json` file, for example next to the HTML file, and every change is saved to it automatically. Next time, use **Use existing file…** to reconnect.
 - **Save a backup copy / Restore from backup…** (any browser): download a `.json` backup and load it back later.
 
+Backups with invalid task or workout entries are rejected without changing your current data. Legacy task-array backups are still supported. If browser storage fails, a persistent warning appears: save a backup copy before closing the page. Tasks and workouts use separate browser-storage entries, so a failed save can leave only some changes stored. Linked files are not synchronized with external editors; avoid editing them while Bindery is open.
+
 ## Tests
 
 `tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile and Chrome's debugging pipe, so it does not expose a TCP debugging port and your own data isn't touched.
@@ -59,7 +61,7 @@ Requirements: Node.js 22 or newer and Google Chrome.
 node tests/browser-test.mjs "Bindery Task List.html" <folder-for-screenshots>
 ```
 
-The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It checks the platform's standard Chrome location; set `CHROME_PATH` to override it.
+The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It uses the platform's standard Chrome location.
 
 ## Credits
 

@@ -271,6 +271,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .toast{position:fixed;left:50%;bottom:22px;z-index:10;display:flex;align-items:center;gap:14px;max-width:calc(100% - 32px);padding:10px 12px 10px 16px;background:var(--toast-bg);color:var(--toast-ink);border-radius:10px;box-shadow:0 12px 30px -12px rgba(0,0,0,.5);font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.08em;transform:translate(-50%,0)}
 .toast.show{animation:toastin 200ms cubic-bezier(.22,1,.36,1)}
 .toast button{padding:5px 10px;border:0;border-radius:6px;background:transparent;color:var(--toast-ink);font-family:inherit;font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.storage-warning{margin:12px 24px 0;padding:10px 12px;border:1px solid var(--accent);border-radius:8px;color:var(--ink);background:var(--accent-soft);font-size:14px}
 @keyframes toastin{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
 
 /* touch devices: no hover, so give bigger targets and a "⋯" tray for row actions */
@@ -325,6 +326,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 </div>
 </div>
 <input type="file" id="picker" accept="application/json,.json" hidden>
+<div class="storage-warning" id="storageWarning" role="alert" hidden></div>
 <div class="head">
 <div><h1 id="viewTitle">Today</h1><div class="date mono" id="dateLabel"></div></div>
 <div class="seg mono" role="tablist"><button id="tabToday" role="tab" aria-selected="true">Today 00</button><button id="tabProgress" role="tab" aria-selected="false">Progress</button></div>
@@ -369,7 +371,15 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const mk = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
 function readLS(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
-function writeLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+const storageFailures = new Set();
+function writeLS(k, v) {
+  try { localStorage.setItem(k, JSON.stringify(v)); storageFailures.delete(k); }
+  catch (e) { storageFailures.add(k); }
+  const warning = el("storageWarning");
+  warning.hidden = storageFailures.size === 0;
+  warning.textContent = storageFailures.size ? "Couldn't save changes or settings in this browser. Free up storage or save a backup copy." : "";
+  return !storageFailures.has(k);
+}
 
 /* IDs: always unique, even when two are made in the same millisecond or a file contains duplicates */
 let lastId = 0;
@@ -422,18 +432,19 @@ function cleanWorkouts(list) {
 let items = cleanTasks(readLS(KEY));
 let workouts = cleanWorkouts(readLS(WKEY));
 const ui = Object.assign({ later: false, done: false, earlier: false, sets: false, theme: "auto", accent: "vermilion", bg: "cream" }, readLS(UIKEY) || {});
-const saveUI = () => { if (!writeLS(UIKEY, ui)) toast("Couldn't save your settings in this browser."); };
+const saveUI = () => writeLS(UIKEY, ui);
 let tab = "today", editing = null, tray = null, logPrompt = null, series = null, selPoint = null;
 let draft = { name: "", value: "", unit: "", date: "", sets: "", reps: "" };
 let rendering = false, focusAfter = null, lastDay = localISO(), fileHandle = null;
 let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null, rangeMenu = false, histShow = 30;
 
-let fileTimer = null;
+let fileTimer = null, dataRevision = 0;
 function save() {
+  dataRevision++;
   const itemsSaved = writeLS(KEY, items);
   const workoutsSaved = writeLS(WKEY, workouts);
-  if (!itemsSaved || !workoutsSaved) toast("Couldn't save changes in this browser. Free up storage or save a backup copy.");
-  if (fileHandle) { clearTimeout(fileTimer); fileTimer = setTimeout(writeLinkedFile, 250); }
+  if (fileHandle) { clearTimeout(fileTimer); fileTimer = setTimeout(() => { fileTimer = null; writeLinkedFile(); }, 250); }
+  return itemsSaved && workoutsSaved;
 }
 
 /* ---------- appearance: theme (Auto / Light / Dark) and accent colour ---------- */
@@ -532,22 +543,31 @@ async function recallHandle() {
   try { const db = await idb(); return await new Promise((res) => { const q = db.transaction("h").objectStore("h").get("file"); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; }
 }
 
-/* Writes never overlap; a change made during a write triggers one more write, so nothing is dropped. */
-let writing = false, writeAgain = false;
-async function writeLinkedFile() {
-  if (!fileHandle) return;
-  if (writing) { writeAgain = true; return; }
-  writing = true;
-  try {
-    do {
-      writeAgain = false;
-      const w = await fileHandle.createWritable();
-      await w.write(payload());
-      await w.close();
-    } while (writeAgain);
-    stamp("Saved to " + fileHandle.name + " at " + new Date().toLocaleTimeString());
-  } catch (e) { stamp("Could not write to the linked file — kept in this browser."); }
-  finally { writing = false; }
+/* Writes never overlap; each write captures its target and data before yielding. */
+let writePromise = null, writeAgain = false;
+function writeLinkedFile() {
+  if (!fileHandle) return Promise.resolve(true);
+  if (writePromise) { writeAgain = true; return writePromise; }
+  let handle = fileHandle, text = payload();
+  writeAgain = false;
+  writePromise = Promise.resolve().then(async () => {
+    try {
+      do {
+        const w = await handle.createWritable();
+        await w.write(text);
+        await w.close();
+        if (handle === fileHandle) stamp("Saved to " + handle.name + " at " + new Date().toLocaleTimeString());
+        if (!writeAgain || !fileHandle) break;
+        writeAgain = false;
+        handle = fileHandle; text = payload();
+      } while (true);
+      return true;
+    } catch (e) {
+      stamp("Could not write to the linked file. Save a backup copy to protect your changes.");
+      return false;
+    } finally { writePromise = null; }
+  });
+  return writePromise;
 }
 function stamp(msg) { const w = el("whereNote"); if (w) w.textContent = msg; }
 
@@ -561,10 +581,10 @@ function parseBackup(text) {
 
   const previousLastId = lastId;
   try {
-    return {
-      items: cleanTasks(list),
-      workouts: includesWorkouts ? cleanWorkouts(data.workouts) : workouts,
-    };
+    const tasks = cleanTasks(list);
+    const sessions = includesWorkouts ? cleanWorkouts(data.workouts) : workouts;
+    if (tasks.length !== list.length || (includesWorkouts && sessions.length !== data.workouts.length)) throw new Error("invalid entries");
+    return { items: tasks, workouts: sessions };
   } catch (e) {
     lastId = previousLastId;
     throw e;
@@ -574,10 +594,11 @@ function restoreBackup(backup) {
   items = backup.items;
   workouts = backup.workouts;
   editing = null; tray = null; logPrompt = null;
+  hideToast();
   rollover();
-  save();
+  const stored = save();
   render();
-  stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions.");
+  stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions." + (stored ? "" : " Browser storage failed; save a backup copy."));
 }
 
 async function linkFile() {
@@ -591,14 +612,24 @@ async function openExisting() {
   let h, backup;
   try {
     [h] = await window.showOpenFilePicker({ types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
-    backup = parseBackup(await (await h.getFile()).text());
+    if (fileTimer || writePromise) {
+      clearTimeout(fileTimer); fileTimer = null;
+      if (!await writeLinkedFile()) return;
+    }
+    const revision = dataRevision;
+    const text = await (await h.getFile()).text();
+    if (dataRevision !== revision) {
+      stamp("Your data changed while opening the file; try again.");
+      return;
+    }
+    backup = parseBackup(text);
   } catch (e) {
     if (e.name !== "AbortError") stamp("That file could not be read; your data and linked file were left unchanged.");
     return;
   }
   fileHandle = h;
-  await keepHandle(h);
   restoreBackup(backup);
+  await keepHandle(h);
 }
 function loadJSON(text) {
   let backup;
@@ -626,6 +657,7 @@ async function bootData() {
     el("panelNote").textContent = "This browser can't write files directly, so tasks live in this browser. Save a backup copy into the folder beside this page, and restore it whenever you need.";
     return;
   }
+  const revision = dataRevision;
   const h = await recallHandle();
   if (!h) return stamp("No data file linked yet — tasks are kept in this browser only.");
   const perm = await h.queryPermission({ mode: "readwrite" });
@@ -637,6 +669,10 @@ async function bootData() {
   try {
     const text = await (await h.getFile()).text();
     if (!text.trim()) throw new Error("empty file");
+    if (dataRevision !== revision) {
+      stamp("Your data changed while reconnecting the file; use “Use existing file…” to reconnect.");
+      return;
+    }
     backup = parseBackup(text);
   } catch (e) {
     stamp("That data file could not be read; it was not linked and your data was left unchanged.");

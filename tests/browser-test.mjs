@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const [, , pagePath, outDir] = process.argv;
-const CHROME = process.env.CHROME_PATH || (process.platform === "win32"
+const CHROME = process.platform === "win32"
   ? "C:/Program Files/Google/Chrome/Application/chrome.exe"
   : process.platform === "darwin"
     ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-    : "/usr/bin/google-chrome");
+    : "/usr/bin/google-chrome";
 const profile = mkdtempSync(join(outDir, "prof-"));
 const chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-pipe", `--user-data-dir=${profile}`, "--no-first-run", "--disable-gpu", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
 
@@ -167,10 +167,10 @@ try {
     { id: 7, title: "Stretch", done: true, doneAt: "2026-01-01", repeat: [0, 1, 2, 3, 4, 5, 6] },
     { id: 8, title: "Old finished", done: true },
     { id: 9, title: "Gym <b>x</b>", done: false, bucket: "later" } ],
-    workouts: [{ id: 1, date: "2026-11-01", name: "Bench", value: 50, unit: "kg" }, { id: 1, date: "2026-11-20", name: "Bench", value: 55, unit: "kg", sets: 3, reps: 5 }, { id: 2, date: "bad", name: "x", value: 1 }] });
+    workouts: [{ id: 1, date: "2026-11-01", name: "Bench", value: 50, unit: "kg" }, { id: 1, date: "2026-11-20", name: "Bench", value: 55, unit: "kg", sets: 3, reps: 5 }] });
   await ev(`loadJSON(${JSON.stringify(file)}); return 1`);
   check("duplicate task ids made unique on load", await ev(`return new Set(items.map(i=>i.id)).size===items.length && items.filter(i=>i.title.startsWith('Dup')).length===2`));
-  check("duplicate workout ids made unique, bad rows dropped", await ev(`return workouts.length===2 && workouts[0].id!==workouts[1].id`));
+  check("duplicate workout ids made unique", await ev(`return workouts.length===2 && workouts[0].id!==workouts[1].id`));
   check("repeating task reopens on a new due day", await ev(`const s=items.find(i=>i.title==='Stretch'); return !s.done && s.doneAt===null`));
   await ev(`ui.earlier=true; render(); return 1`);
   check("undated finished task goes to Earlier", await ev(`return [...document.querySelectorAll('.fold.nested .text')].some(t=>t.textContent==='Old finished')`));
@@ -184,19 +184,24 @@ try {
   check("ID generator refuses unsafe integer exhaustion", await ev(`const old=lastId; lastId=Number.MAX_SAFE_INTEGER; let rejected=false; try{uid()}catch(e){rejected=e instanceof RangeError} lastId=old; return rejected`));
 
   const invalidBackup = JSON.stringify({
-    tasks: [{ id: 123, title: "Partial replacement" }],
+    tasks: [{ id: 0, title: "Partial replacement" }],
     workouts: [{ date: "2026-11-20", name: { toString: 1 }, value: 1 }],
   });
   check("invalid backup leaves all application and stored data unchanged", await ev(`
     const beforeItems=JSON.stringify(items), beforeWorkouts=JSON.stringify(workouts);
     const beforeTaskStore=localStorage.getItem(KEY), beforeWorkoutStore=localStorage.getItem(WKEY), beforeLastId=lastId;
+    cleanTasks([{id:0,title:'Partial replacement'}]);
+    const advanced=lastId>beforeLastId;
+    lastId=beforeLastId;
     const rejected=!loadJSON(${JSON.stringify(invalidBackup)});
     const malformedWorkouts=!loadJSON(JSON.stringify({tasks:[],workouts:{}}));
-    return rejected && malformedWorkouts && JSON.stringify(items)===beforeItems && JSON.stringify(workouts)===beforeWorkouts &&
+    const invalidRow=!loadJSON(JSON.stringify({tasks:[],workouts:[{date:'bad',value:1}]}));
+    return advanced && rejected && malformedWorkouts && invalidRow && JSON.stringify(items)===beforeItems && JSON.stringify(workouts)===beforeWorkouts &&
       localStorage.getItem(KEY)===beforeTaskStore && localStorage.getItem(WKEY)===beforeWorkoutStore && lastId===beforeLastId;
   `));
   check("invalid existing file stays unlinked and unwritten", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    clearTimeout(fileTimer); fileTimer=null;
     const currentHandle={name:'current.json'};
     let writes=0;
     const invalidHandle={name:'invalid.json',getFile:async()=>({text:async()=>${JSON.stringify(invalidBackup)}}),createWritable:async()=>{writes++;return {write:async()=>{},close:async()=>{}}}};
@@ -217,7 +222,21 @@ try {
       return FS_OK && fileHandle===null && el('whereNote').textContent.includes('not linked');
     } finally { recallHandle=oldRecall; fileHandle=oldHandle; }
   `));
+  check("existing file with invalid entries is not linked or overwritten", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    clearTimeout(fileTimer); fileTimer=null;
+    let writes=0;
+    const invalidHandle={name:'invalid-row.json',getFile:async()=>({text:async()=>JSON.stringify({tasks:[{title:'Valid'},{}]})}),createWritable:async()=>{writes++;}};
+    window.showOpenFilePicker=async()=>[invalidHandle];
+    fileHandle=null;
+    try { await openExisting(); return fileHandle===null && writes===0 && el('whereNote').textContent.includes('left unchanged'); }
+    finally { window.showOpenFilePicker=oldPicker; fileHandle=oldHandle; }
+  `));
   check("legacy task-array backup keeps existing workouts", await ev(`const oldWorkouts=workouts; return loadJSON(JSON.stringify([{id:1,title:'Legacy task'}])) && items.length===1 && items[0].title==='Legacy task' && workouts===oldWorkouts`));
+  check("restoring a backup clears stale undo actions", await ev(`
+    toast('Old action','Undo',()=>{items=[]});
+    return loadJSON(JSON.stringify([{title:'Restored task'}])) && el('toast').hidden && items[0].title==='Restored task';
+  `));
 
   await ev(`el('draft').value='Created after unsafe import'; addTask(); addWorkout({name:'Created after unsafe import',value:1,unit:'',date:localISO()}); return 1`);
   await load();
@@ -313,7 +332,7 @@ try {
   await ev(`[...document.querySelectorAll('.swatch')].find(b=>b.title==='Indigo').click(); return 1`);
   check("background picker has 5 options", await ev(`return document.querySelectorAll('#bgSwatches .swatch').length===5`));
   await ev(`[...document.querySelectorAll('#bgSwatches .swatch')].find(b=>b.title==='Stone').click(); return 1`);
-  await wait(150);
+  await ev(`getComputedStyle(el('wAdd')).backgroundColor; await Promise.all(el('wAdd').getAnimations().map(a=>a.finished)); return 1`);
   check("background colour applies and is remembered", await ev(`return getComputedStyle(document.querySelector('.window')).backgroundColor==='rgb(28, 32, 38)' && JSON.parse(localStorage.getItem('bindery.ui.v1')).bg==='stone'`));
   const accentState = await ev(`const ui=JSON.parse(localStorage.getItem('bindery.ui.v1')); return {color:getComputedStyle(el('wAdd')).backgroundColor,accent:ui.accent,theme:ui.theme,root:getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),inline:document.documentElement.style.getPropertyValue('--accent')}`);
   check("accent colour applies and is remembered", accentState.color==="rgb(116, 143, 252)" && accentState.accent==="indigo" && accentState.theme==="dark", JSON.stringify(accentState));
@@ -417,6 +436,61 @@ try {
     fileHandle=null;
     return JSON.parse(content).tasks.some(t=>t.title==='second change mid-write') && writes===2;`);
   check("change made during a file write is still saved", fileOk);
+  check("switching file handles during a write preserves each target's snapshot", await ev(`
+    let release, firstContent='', secondContent='';
+    const gate=new Promise(r=>release=r);
+    const first={name:'first.json',createWritable:async()=>({write:async(s)=>{await gate;firstContent=s},close:async()=>{}})};
+    const second={name:'second.json',createWritable:async()=>({write:async(s)=>{secondContent=s},close:async()=>{}})};
+    clearTimeout(fileTimer); fileTimer=null;
+    fileHandle=first;
+    const firstWrite=writeLinkedFile();
+    items.push({id:uid(),title:'Change for second file',note:'',done:false,bucket:'today',doneAt:null,repeat:null});
+    fileHandle=second;
+    const secondWrite=writeLinkedFile();
+    release();
+    await Promise.all([firstWrite,secondWrite]);
+    fileHandle=null;
+    return !JSON.parse(firstContent).tasks.some(t=>t.title==='Change for second file') &&
+      JSON.parse(secondContent).tasks.some(t=>t.title==='Change for second file');
+  `));
+  check("opening a file does not discard changes made while it is being read", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    let release; const gate=new Promise(r=>release=r);
+    const candidate={name:'candidate.json',getFile:async()=>({text:async()=>{await gate;return JSON.stringify({tasks:[]})}})};
+    clearTimeout(fileTimer); fileTimer=null; fileHandle=null;
+    window.showOpenFilePicker=async()=>[candidate];
+    try {
+      const opening=openExisting();
+      await new Promise(r=>setTimeout(r,20));
+      el('draft').value='Changed while opening'; el('write').click();
+      release(); await opening;
+      return fileHandle===null && items.some(t=>t.title==='Changed while opening') && el('whereNote').textContent.includes('changed while opening');
+    } finally { window.showOpenFilePicker=oldPicker; fileHandle=oldHandle; }
+  `));
+  check("a failed pending write prevents switching linked files", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    const previous={name:'previous.json',createWritable:async()=>{throw new Error('write failed')}};
+    let read=false;
+    const candidate={name:'candidate.json',getFile:async()=>{read=true;return {text:async()=>JSON.stringify({tasks:[]})}}};
+    fileHandle=previous;
+    window.showOpenFilePicker=async()=>[candidate];
+    fileTimer=setTimeout(()=>{fileTimer=null;writeLinkedFile()},10000);
+    try { await openExisting(); return fileHandle===previous && !read && el('whereNote').textContent.includes('Could not write'); }
+    finally { clearTimeout(fileTimer); fileTimer=null; window.showOpenFilePicker=oldPicker; fileHandle=oldHandle; }
+  `));
+  check("startup reconnect does not discard changes made while reading", await ev(`
+    const oldRecall=recallHandle, oldHandle=fileHandle;
+    let release; const gate=new Promise(r=>release=r);
+    const candidate={name:'startup.json',queryPermission:async()=> 'granted',getFile:async()=>({text:async()=>{await gate;return JSON.stringify({tasks:[]})}})};
+    clearTimeout(fileTimer); fileTimer=null; fileHandle=null; recallHandle=async()=>candidate;
+    try {
+      const reconnect=bootData();
+      await new Promise(r=>setTimeout(r,20));
+      el('draft').value='Changed while reconnecting'; el('write').click();
+      release(); await reconnect;
+      return fileHandle===null && items.some(t=>t.title==='Changed while reconnecting') && el('whereNote').textContent.includes('changed while reconnecting');
+    } finally { recallHandle=oldRecall; fileHandle=oldHandle; }
+  `));
 
   // 15. dark mode + phone layout screenshots, touch tray
   await ev(`el('tabToday').click(); return 1`);
@@ -435,22 +509,35 @@ try {
   await ev(`el('tabProgress').click(); return 1`);
   check("phone progress: no horizontal scroll", await ev(`return document.documentElement.scrollWidth<=window.innerWidth`));
   await shot("07-phone-progress");
-  check("local storage write failures notify the user", await ev(`
-    const original=Storage.prototype.setItem;
-    Storage.prototype.setItem=function(key,value){if(key===KEY) throw new DOMException('Quota exceeded','QuotaExceededError'); return original.call(this,key,value)};
-    try {
-      items.push({id:uid(),title:'Storage failure test',note:'',done:false,bucket:'today',doneAt:null,repeat:null});
-      save();
-      return el('toastMsg').textContent.includes("Couldn't save changes in this browser");
-    } finally { Storage.prototype.setItem=original; }
+  await ev(`
+    window.testSetItem=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){if(key===KEY || key===WKEY || key===UIKEY) throw new DOMException('Quota exceeded','QuotaExceededError'); return window.testSetItem.call(this,key,value)};
+    el('tabToday').click(); el('draft').value='Storage failure test'; el('write').click();
+    const row=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Storage failure test'));
+    row.querySelector('.act[aria-label="Delete"]').click();
+    return 1;
+  `);
+  check("deleting a task keeps the storage warning and undo visible", await ev(`return !el('storageWarning').hidden && el('storageWarning').textContent.includes("Couldn't save") && el('toastMsg').textContent.startsWith('Deleted') && !el('toastAct').hidden`));
+  await ev(`el('toastAct').click(); const row=[...document.querySelectorAll('.row')].find(r=>r.textContent.includes('Storage failure test')); row.querySelector('.box').click(); return 1`);
+  await wait(400);
+  check("completing a task keeps the storage warning and undo visible", await ev(`return !el('storageWarning').hidden && el('toastMsg').textContent.startsWith('Done') && !el('toastAct').hidden`));
+  await ev(`el('tabProgress').click(); el('wName').value='Storage test'; el('wName').dispatchEvent(new Event('input')); el('wVal').value='10'; el('wVal').dispatchEvent(new Event('input')); el('wAdd').click(); return 1`);
+  check("logging a workout keeps the storage warning and undo visible", await ev(`return !el('storageWarning').hidden && el('toastMsg').textContent.startsWith('Logged') && !el('toastAct').hidden`));
+  await ev(`[...document.querySelectorAll('.chip-x')].find(x=>x.title==='Rename or remove Storage test').click(); const i=el('exName'); i.value='Renamed storage test'; i.dispatchEvent(new Event('input')); el('exRename').click(); return 1`);
+  check("renaming an exercise keeps the storage warning and undo visible", await ev(`return !el('storageWarning').hidden && el('toastMsg').textContent.startsWith('Renamed') && !el('toastAct').hidden`));
+  await ev(`[...document.querySelectorAll('.chip-x')].find(x=>x.title==='Rename or remove Renamed storage test').click(); el('exDelete').click(); return 1`);
+  check("deleting an exercise keeps the storage warning and undo visible", await ev(`return !el('storageWarning').hidden && el('toastMsg').textContent.startsWith('Removed') && !el('toastAct').hidden`));
+  await ev(`el('cog').click(); document.querySelector('#themeSeg [data-v=light]').click(); return 1`);
+  check("settings changes keep the storage warning visible", await ev(`return !el('storageWarning').hidden && el('storageWarning').textContent.includes("Couldn't save")`));
+  check("restoring a backup keeps the storage warning visible", await ev(`
+    const picker=el('picker'), transfer=new DataTransfer();
+    transfer.items.add(new File([JSON.stringify({tasks:[{title:'Restored under quota error'}],workouts:[]})],'backup.json',{type:'application/json'}));
+    picker.files=transfer.files; picker.dispatchEvent(new Event('change'));
+    await new Promise(r=>setTimeout(r,100));
+    return items.some(t=>t.title==='Restored under quota error') && !el('storageWarning').hidden && el('whereNote').textContent.includes('Browser storage failed');
   `));
-  check("settings storage write failures notify the user", await ev(`
-    const original=Storage.prototype.setItem;
-    Storage.prototype.setItem=function(key,value){if(key===UIKEY) throw new DOMException('Quota exceeded','QuotaExceededError'); return original.call(this,key,value)};
-    try { saveUI(); return el('toastMsg').textContent.includes("Couldn't save your settings in this browser"); }
-    finally { Storage.prototype.setItem=original; }
-  `));
-  await ev(`save(); return 1`);
+  await ev(`Storage.prototype.setItem=window.testSetItem; el('draft').value='Storage recovery'; el('write').click(); document.querySelector('#themeSeg [data-v=auto]').click(); return 1`);
+  check("storage warning clears only after failed data and settings writes succeed", await ev(`return el('storageWarning').hidden`));
   await ev(`localStorage.clear(); return 1`);
 } catch (e) {
   check("harness", false, e.message);
