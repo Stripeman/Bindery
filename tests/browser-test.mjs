@@ -1660,6 +1660,55 @@ try {
     return save() && JSON.parse(localStorage.getItem(KEY)).length===2 && JSON.parse(localStorage.getItem(WKEY)).length===2;
   `));
   await ev(`localStorage.clear(); return 1`);
+  await load();
+  check("workout creation rejects invalid counts before ID allocation or persistence", await ev(`
+    const before=JSON.stringify(workouts), id=lastId, rev=dataRevision, raw=localStorage.getItem(WKEY);
+    const entry={name:'Count validation',date:localISO(),value:10,unit:'kg'};
+    for(const bad of ['3abc','1e2','1.5','-1','9007199254740992',' 3',true,{},1.5,-1,Infinity,Number.MAX_SAFE_INTEGER+1]) {
+      for(const field of ['sets','reps']) {
+        if(addWorkout({...entry,[field]:bad})!==false || JSON.stringify(workouts)!==before || lastId!==id || dataRevision!==rev || localStorage.getItem(WKEY)!==raw) return false;
+      }
+    }
+    return true;
+  `));
+  check("workout form rejects invalid counts without discarding the draft", await ev(`
+    ui.sets=true; tab='progress'; series=null; editing=null; draft={name:'Count form',value:'10',unit:'kg',date:'',sets:'',reps:''}; render();
+    const before=JSON.stringify(workouts), id=lastId, raw=localStorage.getItem(WKEY);
+    for(const bad of ['1.5','-1','1e2','9007199254740992']) {
+      for(const index of [0,1]) {
+        const fields=document.querySelectorAll('.log .w-sm'), input=fields[index];
+        input.value=bad; input.dispatchEvent(new Event('input')); el('wAdd').click();
+        if(JSON.stringify(workouts)!==before || lastId!==id || localStorage.getItem(WKEY)!==raw || !input.isConnected || input.value!==bad) return false;
+        input.value=''; input.dispatchEvent(new Event('input'));
+      }
+    }
+    const fields=document.querySelectorAll('.log .w-sm');
+    fields[0].value='3'; fields[0].dispatchEvent(new Event('input')); fields[1].value='5'; fields[1].dispatchEvent(new Event('input')); el('wAdd').click();
+    return workouts.length===1 && workouts[0].sets===3 && workouts[0].reps===5;
+  `));
+  check("workout edit rejects invalid counts atomically and preserves the editor", await ev(`
+    document.querySelector('.sess').click();
+    const before=JSON.stringify(workouts), raw=localStorage.getItem(WKEY), rev=dataRevision;
+    const name=document.querySelector('.sess-edit .w-name'); name.value='Changed name';
+    const fields=document.querySelectorAll('.sess-edit .w-sm'), saveButton=[...document.querySelectorAll('.sess-edit button')].find(b=>b.textContent==='Save');
+    for(const bad of ['1.5','-1','1e2','9007199254740992']) {
+      for(const input of fields) {
+        const previous=input.value; input.value=bad; saveButton.click();
+        if(JSON.stringify(workouts)!==before || localStorage.getItem(WKEY)!==raw || dataRevision!==rev || !editing || !input.isConnected) return false;
+        input.value=previous;
+      }
+    }
+    fields[0].value=''; fields[1].value='0'; saveButton.click();
+    return workouts[0].name==='Changed name' && !Object.hasOwn(workouts[0],'sets') && !Object.hasOwn(workouts[0],'reps') && !editing;
+  `));
+  check("accepted optional and safe integer workout counts round trip through backup validation", await ev(`
+    const entry={name:'Count boundary',date:localISO(),value:10,unit:'kg'};
+    if(!addWorkout({...entry,sets:'03',reps:String(Number.MAX_SAFE_INTEGER)})) return false;
+    if(!addWorkout({...entry,sets:0,reps:''})) return false;
+    const b=parseBackup(payload()), rows=b.workouts.slice(-2);
+    return rows[0].sets===3 && rows[0].reps===Number.MAX_SAFE_INTEGER && !Object.hasOwn(rows[1],'sets') && !Object.hasOwn(rows[1],'reps');
+  `));
+  await ev(`localStorage.clear(); return 1`);
 } catch (e) {
   check("harness", false, e.message);
 } finally {
