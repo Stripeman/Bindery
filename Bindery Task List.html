@@ -703,16 +703,16 @@ function parseBackup(text) {
     const tasks = cleanTasks(list);
     const sessions = includesWorkouts ? cleanWorkouts(data.workouts) : workouts;
     if (tasks.length !== list.length || (includesWorkouts && sessions.length !== data.workouts.length)) throw new Error("invalid entries");
-    return { items: tasks, workouts: sessions };
-  } catch (e) {
+    return { items: tasks, workouts: sessions, lastId };
+  } finally {
     lastId = previousLastId;
-    throw e;
   }
 }
 function restoreBackup(backup) {
   cancelDrag();
   restoreEpoch++;
   pendingCompletions.clear();
+  lastId = Math.max(lastId, backup.lastId);
   items = backup.items;
   workouts = backup.workouts;
   editing = null; tray = null; logPrompt = null;
@@ -762,7 +762,7 @@ async function openExisting() {
       return;
     }
   }
-  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  if (!operationReady(op)) return;
   let backup;
   try {
     const text = await (await h.getFile()).text();
@@ -772,6 +772,7 @@ async function openExisting() {
     if (epoch === selectionEpoch) stamp("That file could not be read; your data and linked file were left unchanged.");
     return;
   }
+  if (!await preserveCurrent(op) || !operationReady(op)) return;
   fileHandle = h;
   restoreBackup(backup);
   keepHandle(h);
@@ -791,7 +792,7 @@ function loadJSON(text) {
 async function importBackup(file) {
   if (commitInProgress) return;
   const op = beginOperation();
-  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  if (!operationReady(op)) return;
   let backup;
   try {
     const text = await file.text();
@@ -801,6 +802,7 @@ async function importBackup(file) {
     if (op.epoch === selectionEpoch) stamp("That file could not be read; your data was left unchanged.");
     return;
   }
+  if (!await preserveCurrent(op) || !operationReady(op)) return;
   restoreBackup(backup);
 }
 function exportCopy() {
@@ -832,11 +834,10 @@ async function bootData() {
     const text = await (await h.getFile()).text();
     if (!text.trim()) throw new Error("empty file");
     if (!operationReady(op)) return;
-    const previousLastId = lastId, backup = parseBackup(text);
+    const backup = parseBackup(text);
     rolloverTasks(backup.items);
     if ((readLS(KEY) !== null || readLS(WKEY) !== null) &&
         (JSON.stringify(backup.items) !== JSON.stringify(items) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts))) {
-      lastId = previousLastId;
       stamp("Browser data differs from the linked file. Use “Use existing file…” to reconnect, or save a backup copy.");
       return;
     }

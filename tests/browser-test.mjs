@@ -522,14 +522,98 @@ try {
       return retained && task.done && items.includes(task);
     } finally { fileHandle=oldHandle; }
   `));
-  check("a failed pending write prevents switching linked files", await ev(`
+  check("file-input restore validates linked source before any preservation write", await ev(`
+    const oldHandle=fileHandle, oldText=File.prototype.text;
+    await flushAutosaves(); await writeQueue;
+    let content='not a backup', writes=0, reads=0;
+    const linked={name:'linked',createWritable:async()=>({write:async(s)=>{writes++;content=s},close:async()=>{}})};
+    fileHandle=linked;
+    File.prototype.text=async function(){reads++;return content};
+    try {
+      const beforeItems=JSON.stringify(items), beforeWorkouts=JSON.stringify(workouts), beforeId=lastId;
+      const picker=el('picker'), transfer=new DataTransfer();
+      transfer.items.add(new File(['placeholder'],'linked.json',{type:'application/json'}));
+      picker.files=transfer.files; picker.dispatchEvent(new Event('change'));
+      await new Promise(r=>setTimeout(r,50));
+      return reads===1 && writes===0 && content==='not a backup' && fileHandle===linked &&
+        JSON.stringify(items)===beforeItems && JSON.stringify(workouts)===beforeWorkouts &&
+        lastId===beforeId && el('whereNote').textContent.includes('left unchanged');
+    } finally { File.prototype.text=oldText; fileHandle=oldHandle; }
+  `));
+  check("file-input restore reads a valid linked source before preserving and restores its snapshot", await ev(`
+    const oldHandle=fileHandle, oldText=File.prototype.text;
+    await flushAutosaves(); await writeQueue;
+    let content=JSON.stringify({tasks:[{id:0,title:'Selected source'}],workouts:[]}), reads=0, writes=0;
+    const linked={name:'linked',createWritable:async()=>({write:async(s)=>{writes++;content=s},close:async()=>{}})};
+    fileHandle=linked; File.prototype.text=async function(){reads++;return content};
+    try {
+      const picker=el('picker'), transfer=new DataTransfer();
+      transfer.items.add(new File(['placeholder'],'linked.json',{type:'application/json'}));
+      picker.files=transfer.files; picker.dispatchEvent(new Event('change'));
+      await new Promise(r=>setTimeout(r,50)); await flushAutosaves(); await writeQueue;
+      const restored=items.length===1 && items[0].title==='Selected source' && items[0].id<=lastId;
+      el('draft').value='After source restore'; el('write').click();
+      return reads===1 && writes>=1 && restored && items[1].id!==items[0].id && fileHandle===linked;
+    } finally { File.prototype.text=oldText; await flushAutosaves(); await writeQueue; fileHandle=oldHandle; }
+  `));
+  check("failed preservation leaves validated backup IDs provisional for import and existing-file restore", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let reads=0, writes=0;
+    const old={name:'old',isSameEntry:async()=>false,createWritable:async()=>{writes++;throw new Error('failed')}};
+    const text=JSON.stringify({tasks:[{id:0,title:'Provisional ID'}],workouts:[]});
+    const candidate={name:'candidate',getFile:async()=>({text:async()=>{reads++;return text}})};
+    fileHandle=old; window.showOpenFilePicker=async()=>[candidate];
+    try {
+      const beforeItems=JSON.stringify(items), beforeId=lastId;
+      await importBackup({text:async()=>{reads++;return text}});
+      const importSafe=lastId===beforeId && JSON.stringify(items)===beforeItems && fileHandle===old;
+      await openExisting();
+      return importSafe && lastId===beforeId && JSON.stringify(items)===beforeItems &&
+        fileHandle===old && reads===2 && writes===2 && !el('fileWarning').hidden;
+    } finally { fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; fileFailures.delete(old); updateFileWarning(); }
+  `));
+  check("edits during preservation retain their IDs and cancel the provisional restore", await ev(`
+    const oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let release, entered, first=true;
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const old={name:'old',createWritable:async()=>({write:async()=>{if(first){first=false;entered();await gate}},close:async()=>{}})};
+    fileHandle=old;
+    try {
+      const beforeId=lastId;
+      const restoring=importBackup({text:async()=>JSON.stringify({tasks:[{id:0,title:'Provisional'}],workouts:[]})});
+      await started;
+      const provisional=lastId===beforeId;
+      el('draft').value='Created during preservation'; el('write').click();
+      const created=items.find(t=>t.title==='Created during preservation'), createdId=created.id;
+      release(); await restoring; await flushAutosaves(); await writeQueue;
+      return provisional && fileHandle===old && items.includes(created) && lastId>=createdId &&
+        !items.some(t=>t.title==='Provisional');
+    } finally { release(); fileHandle=oldHandle; }
+  `));
+  check("invalid existing-file backup is validated before preserving the current file", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let reads=0, writes=0;
+    const old={name:'old',isSameEntry:async()=>false,createWritable:async()=>{writes++;return {write:async()=>{},close:async()=>{}}}};
+    const candidate={name:'invalid',getFile:async()=>({text:async()=>{reads++;return JSON.stringify({tasks:[{id:0,title:'New'}],workouts:[{date:'2025-02-29',value:1}]})}})};
+    fileHandle=old; window.showOpenFilePicker=async()=>[candidate];
+    try {
+      const before=JSON.stringify(items), beforeId=lastId;
+      await openExisting();
+      return reads===1 && writes===0 && lastId===beforeId && JSON.stringify(items)===before &&
+        fileHandle===old && el('whereNote').textContent.includes('left unchanged');
+    } finally { fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; }
+  `));
+  check("a failed pending write prevents switching after validating the selected file", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
     const previous={name:'previous.json',isSameEntry:async()=>false,createWritable:async()=>{throw new Error('write failed')}};
     let read=false;
     const candidate={name:'candidate.json',getFile:async()=>{read=true;return {text:async()=>JSON.stringify({tasks:[]})}}};
     fileHandle=previous;
     window.showOpenFilePicker=async()=>[candidate];
-    try { await openExisting(); return fileHandle===previous && !read && !el('fileWarning').hidden; }
+    try { await openExisting(); return fileHandle===previous && read && !el('fileWarning').hidden; }
     finally { fileFailures.delete(previous); updateFileWarning(); window.showOpenFilePicker=oldPicker; fileHandle=oldHandle; }
   `));
   check("startup reconnect does not discard changes made while reading", await ev(`
@@ -605,7 +689,7 @@ try {
     try {
       const first=await writeLinkedFile();
       await openExisting();
-      return !first && attempts===2 && !read && fileHandle===old && !el('fileWarning').hidden;
+      return !first && attempts===2 && read && fileHandle===old && !el('fileWarning').hidden;
     } finally { fileHandle=oldHandle; fileFailures.delete(old); updateFileWarning(); window.showOpenFilePicker=oldPicker; }
   `));
   check("an edit during the old file flush blocks switching without losing that edit", await ev(`
@@ -620,7 +704,7 @@ try {
       const opening=openExisting(); await started;
       el('draft').value='Edit during flush'; el('write').click();
       release(); await opening; await flushAutosaves(); await writeQueue;
-      return !read && fileHandle===old && items.some(t=>t.title==='Edit during flush') &&
+      return read && fileHandle===old && items.some(t=>t.title==='Edit during flush') &&
         JSON.parse(content).tasks.some(t=>t.title==='Edit during flush');
     } finally { release(); fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; }
   `));
@@ -923,6 +1007,18 @@ try {
     try { await bootData(); return fileHandle===null && items.some(t=>t.title==='Newer backup') && el('whereNote').textContent.includes('differs'); }
     finally { fileHandle=oldHandle; recallHandle=oldRecall; }
   `));
+  check("startup divergence leaves IDs from a parsed backup provisional", await ev(`
+    const oldRecall=recallHandle, oldHandle=fileHandle;
+    const older={name:'stale',queryPermission:async()=> 'granted',
+      getFile:async()=>({text:async()=>JSON.stringify({tasks:[{id:0,title:'Stale generated ID'}],workouts:[]})})};
+    fileHandle=null; recallHandle=async()=>older;
+    try {
+      const before=JSON.stringify(items), beforeId=lastId;
+      await bootData();
+      return fileHandle===null && JSON.stringify(items)===before && lastId===beforeId &&
+        el('whereNote').textContent.includes('differs');
+    } finally { fileHandle=oldHandle; recallHandle=oldRecall; }
+  `));
   check("startup divergence compares after daily rollover normalization", await ev(`
     const oldRecall=recallHandle, oldHandle=fileHandle, oldItems=items, oldWorkouts=workouts;
     const yesterday=addDays(localISO(),-1);
@@ -1042,11 +1138,11 @@ try {
   check("settings changes keep the storage warning visible", await ev(`return !el('storageWarning').hidden && el('storageWarning').textContent.includes("Couldn't save")`));
   check("restore is refused when browser storage cannot preserve unlinked data", await ev(`
     const picker=el('picker'), transfer=new DataTransfer();
-    const before=JSON.stringify(items);
+    const before=JSON.stringify(items), beforeId=lastId;
     transfer.items.add(new File([JSON.stringify({tasks:[{title:'Restored under quota error'}],workouts:[]})],'backup.json',{type:'application/json'}));
     picker.files=transfer.files; picker.dispatchEvent(new Event('change'));
     await new Promise(r=>setTimeout(r,100));
-    return JSON.stringify(items)===before && !el('storageWarning').hidden && el('whereNote').textContent.includes('Could not preserve');
+    return JSON.stringify(items)===before && lastId===beforeId && !el('storageWarning').hidden && el('whereNote').textContent.includes('Could not preserve');
   `));
   await ev(`Storage.prototype.setItem=window.testSetItem; el('draft').value='Storage recovery'; el('write').click(); document.querySelector('#themeSeg [data-v=auto]').click(); return 1`);
   check("storage warning clears only after failed data and settings writes succeed", await ev(`return el('storageWarning').hidden`));
