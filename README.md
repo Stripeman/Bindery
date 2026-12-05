@@ -49,9 +49,25 @@ Because browser storage can be cleared, use the ⚙ button to keep a copy:
 - **Link a data file…** (Chrome and Edge): pick a `.json` file, for example next to the HTML file, and every change is saved to it automatically. Next time, use **Use existing file…** to reconnect.
 - **Save a backup copy / Restore from backup…** (any browser): download a `.json` backup and load it back later.
 
+Backups with invalid task or workout entries are rejected without changing your current data. Backup contents are read and validated before the current data is preserved for a restore. Legacy task-array backups are still supported. If a browser-storage or linked-file write fails, a persistent warning appears: save a backup copy before closing the page. Tasks and workouts use separate browser-storage entries, so a failed save can leave only some changes stored. Switching or restoring files is stopped if the current data cannot be preserved, or if it changes while the operation is in progress. Finish any pending task action before trying again. When a new file is being committed and linked, the app briefly pauses interaction until the write finishes.
+
+On startup, if the remembered file differs from browser data, Bindery leaves the browser data unchanged and asks you to reconnect the file explicitly. Linked-file writes are queued, but cannot finish after the page is closed. Linked files are not synchronized with other tabs or external editors; avoid editing them elsewhere while Bindery is open.
+
+Rapid edits coalesce into the latest pending autosave even while a file write is slow; an active write is allowed to finish, and explicit file saves remain ordered separately. Daily repeating-task rollover is normalized to the same date for browser and file data before checking whether the remembered file matches.
+
+While a file is linked, **Use existing file…** refuses that same file (including another handle to it) rather than overwriting it before reading. Choose a separate backup to restore. Previously queued autosaves to the linked file still run.
+
+## Project history and security
+
+- [Changelog](CHANGELOG.md): unreleased changes and release-history policy.
+- [Security policy](SECURITY.md): dependency requirements, vulnerability reporting, required checks, and known limitations.
+- [Remediation history](docs/REMEDIATION-HISTORY.md): security alerts, review findings, dispositions, evidence, and regression-test progression.
+
+Pull requests that change functionality, enhancements, fixes, or security behavior must include an appropriately categorized `CHANGELOG.md` entry under **Unreleased**. Do not add project history or security documentation to the application HTML.
+
 ## Tests
 
-`tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile, so your own data isn't touched.
+`tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile and Chrome's debugging pipe, so it does not expose a TCP debugging port and your own data isn't touched.
 
 Requirements: Node.js 22 or newer and Google Chrome.
 
@@ -59,7 +75,7 @@ Requirements: Node.js 22 or newer and Google Chrome.
 node tests/browser-test.mjs "Bindery Task List.html" <folder-for-screenshots>
 ```
 
-The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It expects Chrome at `C:/Program Files/Google/Chrome/Application/chrome.exe`; change the `CHROME` constant at the top of the script for other locations.
+The script prints a PASS/FAIL line per check, exits with code 0 when everything passes, and saves screenshots to the folder you give it. It uses the platform's standard Chrome location.
 
 ## Credits
 

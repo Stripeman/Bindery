@@ -271,6 +271,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .toast{position:fixed;left:50%;bottom:22px;z-index:10;display:flex;align-items:center;gap:14px;max-width:calc(100% - 32px);padding:10px 12px 10px 16px;background:var(--toast-bg);color:var(--toast-ink);border-radius:10px;box-shadow:0 12px 30px -12px rgba(0,0,0,.5);font-family:"Spline Sans Mono",monospace;font-size:11px;letter-spacing:.08em;transform:translate(-50%,0)}
 .toast.show{animation:toastin 200ms cubic-bezier(.22,1,.36,1)}
 .toast button{padding:5px 10px;border:0;border-radius:6px;background:transparent;color:var(--toast-ink);font-family:inherit;font-size:10.5px;letter-spacing:.13em;text-transform:uppercase;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.storage-warning{margin:12px 24px 0;padding:10px 12px;border:1px solid var(--accent);border-radius:8px;color:var(--ink);background:var(--accent-soft);font-size:14px}
 @keyframes toastin{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
 
 /* touch devices: no hover, so give bigger targets and a "⋯" tray for row actions */
@@ -325,6 +326,8 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 </div>
 </div>
 <input type="file" id="picker" accept="application/json,.json" hidden>
+<div class="storage-warning" id="storageWarning" role="alert" hidden></div>
+<div class="storage-warning" id="fileWarning" role="alert" hidden></div>
 <div class="head">
 <div><h1 id="viewTitle">Today</h1><div class="date mono" id="dateLabel"></div></div>
 <div class="seg mono" role="tablist"><button id="tabToday" role="tab" aria-selected="true">Today 00</button><button id="tabProgress" role="tab" aria-selected="false">Progress</button></div>
@@ -335,6 +338,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 <div class="foot mono"><span id="tally"></span><span class="fill"></span><span class="credit"><button class="credit-btn" id="creditBtn" aria-label="Credits and license" aria-describedby="creditPop"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg></button><span class="credit-pop" id="creditPop" role="group" aria-label="Credits and about"><button class="cp-x" id="creditClose" aria-label="Close"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button><span class="cp-name">Bindery</span><span class="cp-by">Created by <a href="https://github.com/Stripeman/Bindery" target="_blank" rel="noopener noreferrer">@Stripeman</a></span><button class="linkish cp-more" id="aboutBtn" aria-expanded="false" aria-controls="aboutText">About Bindery ›</button><span class="cp-about" id="aboutText"><span class="cp-lead">A clean, simple task list and workout tracker that lives in one file.</span><span class="cp-li"><b>Today</b> — tasks with notes, dates and repeats. Tap <i>Today</i> again for the calendar.</span><span class="cp-li"><b>Progress</b> — log workouts, then follow your chart and history over time.</span><span class="cp-li"><b>Private</b> — everything stays in this browser. Back it up from the ⚙ menu.</span><a class="cp-guide" href="https://github.com/Stripeman/Bindery#readme" target="_blank" rel="noopener noreferrer">Full guide on GitHub ›</a></span><span class="cp-small">© 2026 Terry Remsik · MIT License<br>Fonts · SIL Open Font License</span></span></span></div>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="toastMsg"></span><button id="toastAct" hidden></button></div>
+<div class="toast" id="commitStatus" role="status" aria-live="polite" tabindex="-1" hidden>Saving data file…</div>
 <script>
 /* ---------- icons ---------- */
 const svgIcon = (d, sw) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 2) + '" stroke-linecap="round" stroke-linejoin="round">' + d + "</svg>";
@@ -369,12 +373,25 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const mk = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html != null) n.innerHTML = html; return n; };
 function readLS(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
-function writeLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+const storageFailures = new Set();
+function writeLS(k, v) {
+  try { localStorage.setItem(k, JSON.stringify(v)); storageFailures.delete(k); }
+  catch (e) { storageFailures.add(k); }
+  const warning = el("storageWarning");
+  warning.hidden = storageFailures.size === 0;
+  warning.textContent = storageFailures.size ? "Couldn't save changes or settings in this browser. Free up storage or save a backup copy." : "";
+  return !storageFailures.has(k);
+}
 
 /* IDs: always unique, even when two are made in the same millisecond or a file contains duplicates */
 let lastId = 0;
-const uid = () => { let n = Date.now(); if (n <= lastId) n = lastId + 1; lastId = n; return n; };
-const bump = (list) => list.forEach((x) => { if (x.id > lastId) lastId = x.id; });
+const uid = () => {
+  const n = Math.max(Date.now(), lastId + 1);
+  if (!Number.isSafeInteger(n) || n <= lastId) throw new RangeError("No safe task ID is available.");
+  lastId = n;
+  return n;
+};
+const bump = (list) => list.forEach((x) => { if (Number.isSafeInteger(x.id) && x.id > lastId) lastId = x.id; });
 function takeIds(list) {
   const seen = new Set();
   list.forEach((x) => { const id = Number(x.id); x.id = Number.isSafeInteger(id) && id > 0 && id <= Date.now() && !seen.has(id) ? id : 0; if (x.id) seen.add(x.id); });
@@ -404,6 +421,10 @@ function cleanWorkouts(list) {
     if (!w || typeof w !== "object") return;
     const date = String(w.date || "").slice(0, 10), value = Number(w.value);
     if (!isISO(date) || !Number.isFinite(value)) return;
+    const [year, month, day] = date.split("-").map(Number);
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (month < 1 || month > 12 || day < 1 || day > days[month - 1]) return;
     const o = { id: w.id, date, name: String(w.name || "").trim() || "Session", value, unit: String(w.unit || "").trim() };
     const s = parseInt(w.sets, 10), r = parseInt(w.reps, 10);
     if (s > 0) o.sets = s;
@@ -423,11 +444,14 @@ let draft = { name: "", value: "", unit: "", date: "", sets: "", reps: "" };
 let rendering = false, focusAfter = null, lastDay = localISO(), fileHandle = null;
 let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null, rangeMenu = false, histShow = 30;
 
-let fileTimer = null;
+let dataRevision = 0, selectionEpoch = 0, restoreEpoch = 0, commitInProgress = false, commitFocus = null, pendingEditClosures = 0, activeDrag = null, startupOperation = null;
+const pendingCompletions = new Set();
 function save() {
-  writeLS(KEY, items);
-  writeLS(WKEY, workouts);
-  if (fileHandle) { clearTimeout(fileTimer); fileTimer = setTimeout(writeLinkedFile, 250); }
+  dataRevision++;
+  const itemsSaved = writeLS(KEY, items);
+  const workoutsSaved = writeLS(WKEY, workouts);
+  if (fileHandle) scheduleLinkedAutosave(fileHandle, payload());
+  return itemsSaved && workoutsSaved;
 }
 
 /* ---------- appearance: theme (Auto / Light / Dark) and accent colour ---------- */
@@ -496,9 +520,11 @@ function repeatLabel(r) {
 }
 /* A finished repeating task comes back once one of its days has arrived since it was done. */
 function rollover() {
-  const today = localISO();
+  return rolloverTasks(items);
+}
+function rolloverTasks(list, today = localISO()) {
   let changed = false;
-  items.forEach((t) => {
+  list.forEach((t) => {
     if (!t.repeat || !t.done || !t.doneAt || t.doneAt >= today) return;
     let d = t.doneAt;
     for (let k = 0; k < 7 && d < today; k++) {
@@ -521,58 +547,297 @@ function idb() {
     r.onerror = () => rej(r.error);
   });
 }
-async function keepHandle(h) { try { const db = await idb(); db.transaction("h", "readwrite").objectStore("h").put(h, "file"); } catch (e) {} }
+let handleQueue = Promise.resolve(), handleFailure = false;
+function keepHandle(h) {
+  const task = handleQueue.then(async () => {
+    try {
+      const db = await idb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("h", "readwrite");
+        tx.objectStore("h").put(h, "file");
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+      handleFailure = false;
+    } catch (e) { handleFailure = true; }
+    updateFileWarning();
+  });
+  handleQueue = task;
+  return task;
+}
 async function recallHandle() {
   try { const db = await idb(); return await new Promise((res) => { const q = db.transaction("h").objectStore("h").get("file"); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; }
 }
 
-/* Writes never overlap; a change made during a write triggers one more write, so nothing is dropped. */
-let writing = false, writeAgain = false;
-async function writeLinkedFile() {
-  if (!fileHandle) return;
-  if (writing) { writeAgain = true; return; }
-  writing = true;
+/* Every queued write owns its file and serialized snapshot. */
+let writeQueue = Promise.resolve();
+const fileFailures = new Set();
+const pendingAutosaves = new Map();
+let autosaveTimer = null;
+async function sameFileEntry(a, b) {
+  if (a === b) return true;
+  try { if (typeof a.isSameEntry === "function") return await a.isSameEntry(b); } catch (e) {}
+  try { if (typeof b.isSameEntry === "function") return await b.isSameEntry(a); } catch (e) {}
+  return null;
+}
+async function clearFileFailures(handle) {
+  for (const failedHandle of fileFailures) {
+    if (await sameFileEntry(handle, failedHandle)) fileFailures.delete(failedHandle);
+  }
+}
+async function performFileWrite(handle, text, stillValid = null, onCommit = null) {
+  let writable;
   try {
-    do {
-      writeAgain = false;
-      const w = await fileHandle.createWritable();
-      await w.write(payload());
-      await w.close();
-    } while (writeAgain);
-    stamp("Saved to " + fileHandle.name + " at " + new Date().toLocaleTimeString());
-  } catch (e) { stamp("Could not write to the linked file — kept in this browser."); }
-  finally { writing = false; }
+    if (stillValid && !stillValid()) return false;
+    writable = await handle.createWritable();
+    if (stillValid && !stillValid()) { await writable.abort(); return false; }
+    await writable.write(text);
+    if (stillValid && !stillValid()) { await writable.abort(); return false; }
+    if (onCommit) setCommitInProgress(true);
+    try {
+      await writable.close();
+      if (onCommit) onCommit();
+    } finally {
+      if (onCommit) setCommitInProgress(false);
+    }
+    await clearFileFailures(handle);
+    updateFileWarning();
+    if (handle === fileHandle) stamp("Saved to " + handle.name + " at " + new Date().toLocaleTimeString());
+    return true;
+  } catch (e) {
+    if (writable && typeof writable.abort === "function") {
+      try { await writable.abort(); } catch (abortError) { /* The write is already reported as failed. */ }
+    }
+    fileFailures.add(handle);
+    updateFileWarning();
+    return false;
+  }
+}
+function enqueueFileWrite(handle, text, stillValid = null, onCommit = null) {
+  if (!handle) return Promise.resolve(true);
+  const task = writeQueue.then(() => performFileWrite(handle, text, stillValid, onCommit));
+  writeQueue = task;
+  return task;
+}
+function queueAutosaves() {
+  clearTimeout(autosaveTimer); autosaveTimer = null;
+  for (const [handle, pending] of pendingAutosaves) {
+    if (!pending.queued) {
+      pending.queued = true;
+      writeQueue = writeQueue.then(async () => {
+        if (pendingAutosaves.get(handle) !== pending) return true;
+        if (pending.readyAt > performance.now()) {
+          pending.queued = false;
+          if (!autosaveTimer) autosaveTimer = setTimeout(queueAutosaves, pending.readyAt - performance.now());
+          return true;
+        }
+        pendingAutosaves.delete(handle);
+        const result = await performFileWrite(handle, pending.text);
+        pending.resolve(result);
+        return result;
+      });
+    }
+  }
+}
+function flushAutosaves() {
+  for (const pending of pendingAutosaves.values()) pending.readyAt = 0;
+  queueAutosaves();
+  return Promise.all([...pendingAutosaves.values()].map((pending) => pending.done));
+}
+function scheduleLinkedAutosave(handle, text) {
+  if (!handle) return;
+  const pending = pendingAutosaves.get(handle);
+  if (pending) { pending.text = text; pending.readyAt = performance.now() + 250; }
+  else {
+    let resolve;
+    const done = new Promise((r) => { resolve = r; });
+    pendingAutosaves.set(handle, { text, readyAt: performance.now() + 250, queued: false, done, resolve });
+  }
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(queueAutosaves, 250);
+}
+function writeLinkedFile(handle = fileHandle, text = payload(), stillValid = null, onCommit = null) {
+  clearTimeout(autosaveTimer); autosaveTimer = null;
+  /* Seal pending snapshots at the explicit barrier; later edits cannot move ahead of it. */
+  const prior = [...pendingAutosaves].map(([target, pending]) => ({ target, text: pending.text, resolve: pending.resolve }));
+  pendingAutosaves.clear();
+  const task = writeQueue.then(async () => {
+    for (const snapshot of prior) snapshot.resolve(await performFileWrite(snapshot.target, snapshot.text));
+    return handle ? performFileWrite(handle, text, stillValid, onCommit) : true;
+  });
+  writeQueue = task;
+  return task;
+}
+function updateFileWarning() {
+  const warning = el("fileWarning");
+  warning.hidden = fileFailures.size === 0 && !handleFailure;
+  warning.textContent = (fileFailures.size ? "Could not write to a data file. Save a backup copy to protect your changes. " : "") +
+    (handleFailure ? "Could not remember the linked file; reconnect it next time." : "");
 }
 function stamp(msg) { const w = el("whereNote"); if (w) w.textContent = msg; }
 
-async function linkFile() {
+function setCommitInProgress(locked) {
+  if (locked) commitFocus = document.activeElement;
+  commitInProgress = locked;
+  document.querySelector("main").inert = locked;
+  el("toast").inert = locked;
+  el("commitStatus").hidden = !locked;
+  if (locked) el("commitStatus").focus();
+  else {
+    dayTick();
+    if (commitFocus && commitFocus.isConnected) commitFocus.focus();
+    commitFocus = null;
+  }
+}
+["click", "keydown", "beforeinput", "input", "change"].forEach((type) => {
+  document.addEventListener(type, (e) => {
+    if (commitInProgress) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+});
+function currentOperation(op) {
+  return op.epoch === selectionEpoch && op.revision === dataRevision && op.handle === fileHandle;
+}
+function beginOperation() {
+  return { epoch: ++selectionEpoch, revision: dataRevision, handle: fileHandle };
+}
+function operationReady(op) {
+  if (!currentOperation(op)) {
+    if (op.epoch === selectionEpoch) stamp("Your data or linked file changed; try again.");
+    return false;
+  }
+  if (editing || pendingEditClosures || pendingCompletions.size || activeDrag) {
+    stamp("Finish the current task action before changing or restoring a data file.");
+    return false;
+  }
+  return true;
+}
+async function preserveCurrent(op, requireBrowser = true) {
+  if (!operationReady(op)) return false;
+  if (op.handle) {
+    if (!await writeLinkedFile(op.handle, payload())) return false;
+  } else if (requireBrowser) {
+    const tasksSaved = writeLS(KEY, items), workoutsSaved = writeLS(WKEY, workouts);
+    if (!tasksSaved || !workoutsSaved) {
+      stamp("Could not preserve your current data. Save a backup copy before restoring.");
+      return false;
+    }
+  }
+  return operationReady(op);
+}
+function parseBackup(text) {
+  const data = JSON.parse(text);
+  if (!data || typeof data !== "object") throw new Error("bad file");
+  const list = Array.isArray(data) ? data : data.tasks;
+  if (!Array.isArray(list)) throw new Error("bad file");
+  const includesWorkouts = !Array.isArray(data) && Object.hasOwn(data, "workouts");
+  if (includesWorkouts && !Array.isArray(data.workouts)) throw new Error("bad file");
+
+  const previousLastId = lastId;
   try {
-    fileHandle = await window.showSaveFilePicker({ suggestedName: "bindery-tasks.json", types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
-    await keepHandle(fileHandle);
-    await writeLinkedFile();
-  } catch (e) {}
+    const tasks = cleanTasks(list);
+    const sessions = includesWorkouts ? cleanWorkouts(data.workouts) : workouts;
+    if (tasks.length !== list.length || (includesWorkouts && sessions.length !== data.workouts.length)) throw new Error("invalid entries");
+    return { items: tasks, workouts: sessions, lastId };
+  } finally {
+    lastId = previousLastId;
+  }
+}
+function restoreBackup(backup) {
+  cancelDrag();
+  restoreEpoch++;
+  pendingCompletions.clear();
+  lastId = Math.max(lastId, backup.lastId);
+  items = backup.items;
+  workouts = backup.workouts;
+  editing = null; tray = null; logPrompt = null;
+  hideToast();
+  rollover();
+  save();
+  render();
+  stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions." +
+    (storageFailures.size ? " Browser storage failed; save a backup copy." : ""));
+}
+
+async function linkFile() {
+  if (commitInProgress) return;
+  const epoch = ++selectionEpoch;
+  let h;
+  try {
+    h = await window.showSaveFilePicker({ suggestedName: "bindery-tasks.json", types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
+  } catch (e) {
+    if (e.name !== "AbortError" && epoch === selectionEpoch) stamp("Could not select a data file.");
+    return;
+  }
+  if (epoch !== selectionEpoch) return;
+  const op = { epoch, revision: dataRevision, handle: fileHandle };
+  if (!await preserveCurrent(op, false) || !operationReady(op)) return;
+  await writeLinkedFile(h, payload(),
+    () => operationReady(op),
+    () => { fileHandle = h; keepHandle(h); stamp("Linked to " + h.name + "."); });
 }
 async function openExisting() {
+  if (commitInProgress) return;
+  const epoch = ++selectionEpoch;
+  let h;
   try {
-    const [h] = await window.showOpenFilePicker({ types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
-    fileHandle = h;
-    await keepHandle(h);
-    loadJSON(await (await h.getFile()).text());
-  } catch (e) {}
+    [h] = await window.showOpenFilePicker({ types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
+  } catch (e) {
+    if (e.name !== "AbortError" && epoch === selectionEpoch) stamp("That file could not be read; your data and linked file were left unchanged.");
+    return;
+  }
+  if (epoch !== selectionEpoch) return;
+  const op = { epoch, revision: dataRevision, handle: fileHandle };
+  if (op.handle) {
+    const same = await sameFileEntry(op.handle, h);
+    if (!operationReady(op)) return;
+    if (same !== false) {
+      stamp(same ? "That file is already linked. Choose a different file to restore." :
+        "Could not verify the selected file is different. Your data and linked file were left unchanged.");
+      return;
+    }
+  }
+  if (!operationReady(op)) return;
+  let backup;
+  try {
+    const text = await (await h.getFile()).text();
+    if (!operationReady(op)) return;
+    backup = parseBackup(text);
+  } catch (e) {
+    if (epoch === selectionEpoch) stamp("That file could not be read; your data and linked file were left unchanged.");
+    return;
+  }
+  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  fileHandle = h;
+  restoreBackup(backup);
+  keepHandle(h);
 }
 function loadJSON(text) {
+  selectionEpoch++;
+  let backup;
   try {
-    const data = JSON.parse(text);
-    const list = Array.isArray(data) ? data : data.tasks;
-    if (!Array.isArray(list)) throw new Error("bad file");
-    items = cleanTasks(list);
-    if (Array.isArray(data.workouts)) workouts = cleanWorkouts(data.workouts);
-    editing = null; tray = null; logPrompt = null;
-    rollover();
-    save();
-    render();
-    stamp("Restored " + items.length + " tasks and " + workouts.length + " sessions.");
-  } catch (e) { stamp("That file could not be read."); }
+    backup = parseBackup(text);
+  } catch (e) {
+    stamp("That file could not be read; your data was left unchanged.");
+    return false;
+  }
+  restoreBackup(backup);
+  return true;
+}
+async function importBackup(file) {
+  if (commitInProgress) return;
+  const op = beginOperation();
+  if (!operationReady(op)) return;
+  let backup;
+  try {
+    const text = await file.text();
+    if (!operationReady(op)) return;
+    backup = parseBackup(text);
+  } catch (e) {
+    if (op.epoch === selectionEpoch) stamp("That file could not be read; your data was left unchanged.");
+    return;
+  }
+  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  restoreBackup(backup);
 }
 function exportCopy() {
   const a = document.createElement("a");
@@ -589,25 +854,49 @@ async function bootData() {
     el("panelNote").textContent = "This browser can't write files directly, so tasks live in this browser. Save a backup copy into the folder beside this page, and restore it whenever you need.";
     return;
   }
-  const h = await recallHandle();
-  if (!h) return stamp("No data file linked yet — tasks are kept in this browser only.");
-  const perm = await h.queryPermission({ mode: "readwrite" });
-  if (perm !== "granted") {
-    stamp("Data file " + h.name + " is linked — open the cog and press “Use existing file…” to reconnect it.");
-    return;
+  const op = beginOperation();
+  startupOperation = op;
+  try {
+    const h = await recallHandle();
+    if (!currentOperation(op)) return;
+    if (!h) return stamp("No data file linked yet — tasks are kept in this browser only.");
+    const perm = await h.queryPermission({ mode: "readwrite" });
+    if (!currentOperation(op)) return;
+    if (perm !== "granted") {
+      stamp("Data file " + h.name + " is linked — open the cog and press “Use existing file…” to reconnect it.");
+      return;
+    }
+    const text = await (await h.getFile()).text();
+    if (!text.trim()) throw new Error("empty file");
+    if (!operationReady(op)) return;
+    const backup = parseBackup(text), today = localISO();
+    const browserTasks = items.map((item) => ({ ...item }));
+    rolloverTasks(backup.items, today);
+    rolloverTasks(browserTasks, today);
+    if ((readLS(KEY) !== null || readLS(WKEY) !== null) &&
+        (JSON.stringify(backup.items) !== JSON.stringify(browserTasks) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts))) {
+      stamp("Browser data differs from the linked file. Use “Use existing file…” to reconnect, or save a backup copy.");
+      return;
+    }
+    fileHandle = h;
+    restoreBackup(backup);
+    dayTick();
+    stamp("Linked to " + h.name + ".");
+  } catch (e) {
+    if (op.epoch === selectionEpoch) stamp("That data file could not be read; it was not linked and your data was left unchanged.");
+  } finally {
+    if (startupOperation === op) startupOperation = null;
   }
-  fileHandle = h;
-  try { const text = await (await h.getFile()).text(); if (text.trim()) loadJSON(text); } catch (e) {}
-  stamp("Linked to " + h.name + ".");
 }
 
 /* ---------- toast ---------- */
 let toastTimer = null;
 function toast(msg, label, fn) {
   const t = el("toast"), b = el("toastAct");
+  const epoch = restoreEpoch;
   clearTimeout(toastTimer);
   el("toastMsg").textContent = msg;
-  if (fn) { b.hidden = false; b.textContent = label; b.onclick = () => { hideToast(); fn(); }; } else b.hidden = true;
+  if (fn) { b.hidden = false; b.textContent = label; b.onclick = () => { if (epoch === restoreEpoch) { hideToast(); fn(); } }; } else b.hidden = true;
   t.hidden = false;
   t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
   toastTimer = setTimeout(hideToast, 5000);
@@ -712,6 +1001,7 @@ document.addEventListener("pointerdown", (e) => { if (credit.classList.contains(
 
 /* ---------- render ---------- */
 function render() {
+  cancelDrag();
   rendering = true;
   try { doRender(); } finally { rendering = false; }
   if (tipFor && !document.contains(tipFor)) hideTip();
@@ -962,11 +1252,12 @@ function taskRow(item, container, showDate) {
 
 /* edit mode: title + date picker. Closes when focus leaves the box, on Enter, or Done; Escape cancels. */
 function editBox(item) {
+  const epoch = restoreEpoch;
   const box = mk("div", "editbox");
   const inp = mk("input", "edit");
   inp.value = editing.text != null ? editing.text : item.title;
   inp.setAttribute("aria-label", "Task title");
-  inp.oninput = () => { if (editing) editing.text = inp.value; };
+  inp.oninput = () => { if (editing) { editing.text = inp.value; dataRevision++; } };
   const row = mk("div", "edit-date");
   const di = mk("input", "field w-date");
   di.type = "date"; di.value = item.date || ""; di.setAttribute("aria-label", "Date");
@@ -977,7 +1268,7 @@ function editBox(item) {
   const ok = keep(mk("button", "btn")); ok.textContent = "Done";
   let closed = false;
   const finish = (save1) => {
-    if (closed) return;
+    if (closed || epoch !== restoreEpoch || !items.includes(item)) return;
     closed = true;
     const v = inp.value.trim();
     if (save1 && v && v !== item.title) item.title = v;
@@ -989,7 +1280,11 @@ function editBox(item) {
   inp.onkeydown = keys; di.onkeydown = keys;
   box.addEventListener("focusout", () => {
     if (rendering || closed) return;
-    setTimeout(() => { if (!closed && !box.contains(document.activeElement)) finish(true); }, 0);
+    pendingEditClosures++;
+    setTimeout(() => {
+      pendingEditClosures--;
+      if (!closed && !box.contains(document.activeElement)) finish(true);
+    }, 0);
   });
   row.append("Date", di, clr, ok);
   box.append(inp, row);
@@ -997,13 +1292,14 @@ function editBox(item) {
   return box;
 }
 function noteEditor(item) {
+  const epoch = restoreEpoch;
   const ta = mk("textarea");
   ta.rows = 2; ta.value = item.note || ""; ta.placeholder = "Add a note…";
   ta.setAttribute("aria-label", "Note");
   ta.oninput = () => { item.note = ta.value; save(); };
   ta.onkeydown = (e) => { if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) ta.blur(); };
   ta.onblur = () => {
-    if (rendering) return;
+    if (rendering || epoch !== restoreEpoch || !items.includes(item)) return;
     const trimmed = item.note.trim();
     if (trimmed !== item.note) { item.note = trimmed; save(); }
     if (editing && editing.id === item.id) editing = null;
@@ -1037,11 +1333,15 @@ function find(id) { return items.find((i) => i.id === id); }
 
 function complete(id, row) {
   const it = find(id);
-  if (!it || row.classList.contains("leaving")) return;
+  if (!it || row.classList.contains("leaving") || pendingCompletions.has(it)) return;
+  dataRevision++;
+  pendingCompletions.add(it);
+  const epoch = restoreEpoch;
   row.classList.add("done", "leaving");
   row.querySelector(".box").setAttribute("aria-checked", "true");
   setTimeout(() => {
-    if (it.done) return;
+    pendingCompletions.delete(it);
+    if (epoch !== restoreEpoch || !items.includes(it) || it.done) return;
     it.done = true; it.doneAt = localISO();
     if (editing && editing.id === id) editing = null;
     tray = null;
@@ -1085,7 +1385,7 @@ function applyOrder(ids) {
   save();
 }
 function startDrag(e, grip, row, container) {
-  if (e.button > 0) return;
+  if (e.button > 0 || activeDrag) return;
   e.preventDefault();
   const pid = e.pointerId;
   row.classList.add("dragging");
@@ -1101,16 +1401,25 @@ function startDrag(e, grip, row, container) {
   const end = (ev) => {
     if (ev.pointerId !== pid) return;
     if (ev.type === "pointerup") move(ev);
+    cancelDrag();
+    applyOrder([...container.querySelectorAll(":scope > .row")].map((r) => Number(r.dataset.id)));
+    render();
+  };
+  activeDrag = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
     row.classList.remove("dragging");
-    applyOrder([...container.querySelectorAll(":scope > .row")].map((r) => Number(r.dataset.id)));
-    render();
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
+}
+function cancelDrag() {
+  if (!activeDrag) return;
+  const cancel = activeDrag;
+  activeDrag = null;
+  cancel();
 }
 function nudge(id, dir) {
   const it = find(id);
@@ -1594,8 +1903,13 @@ document.querySelectorAll("#themeSeg button").forEach((b) => (b.onclick = () => 
 el("linkFile").onclick = linkFile;
 el("openFile").onclick = openExisting;
 el("exportFile").onclick = exportCopy;
-el("importFile").onclick = () => el("picker").click();
-el("picker").onchange = async (e) => { const f = e.target.files[0]; if (f) loadJSON(await f.text()); e.target.value = ""; };
+el("importFile").onclick = () => { selectionEpoch++; el("picker").click(); };
+el("picker").onchange = async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  await importBackup(f);
+};
 
 /* re-draw the chart when the width changes (not on height-only changes, e.g. a phone keyboard opening) */
 let resizeTimer = null;
@@ -1605,11 +1919,17 @@ window.addEventListener("resize", () => {
 });
 /* a new day: bring back repeating tasks and move yesterday's finished tasks to Earlier */
 function dayTick() {
+  if (commitInProgress) return;
   const d = localISO();
   if (d === lastDay) return;
   if (viewDay === lastDay) viewDay = d;
   lastDay = d;
-  if (rollover()) save();
+  const startup = startupOperation && currentOperation(startupOperation) ? startupOperation : null;
+  if (rollover()) {
+    save();
+    /* A rollover alone must not invalidate an otherwise current startup read. */
+    if (startup) startup.revision = dataRevision;
+  }
   if (!editing) render();
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) dayTick(); });
