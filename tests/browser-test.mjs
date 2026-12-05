@@ -199,6 +199,33 @@ try {
     return advanced && rejected && malformedWorkouts && invalidRow && JSON.stringify(items)===beforeItems && JSON.stringify(workouts)===beforeWorkouts &&
       localStorage.getItem(KEY)===beforeTaskStore && localStorage.getItem(WKEY)===beforeWorkoutStore && lastId===beforeLastId;
   `));
+  check("impossible workout dates reject the whole backup without changing data or the linked file", await ev(`
+    const oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    const beforeItems=JSON.stringify(items), beforeWorkouts=JSON.stringify(workouts);
+    const beforeTaskStore=localStorage.getItem(KEY), beforeWorkoutStore=localStorage.getItem(WKEY), beforeLastId=lastId;
+    let content=payload();
+    const linked={name:'linked',createWritable:async()=>({write:async(s)=>{content=s},close:async()=>{}})};
+    fileHandle=linked;
+    try {
+      for (const date of ['2025-02-29','2024-02-30','1900-02-29','2100-02-29','2026-04-31','2026-00-01','2026-13-01','2026-01-00']) {
+        const backup=JSON.stringify({tasks:[{id:0,title:'Replacement'}],workouts:[{date,value:1}]});
+        await importBackup({text:async()=>backup});
+        if (JSON.stringify(items)!==beforeItems || JSON.stringify(workouts)!==beforeWorkouts ||
+            localStorage.getItem(KEY)!==beforeTaskStore || localStorage.getItem(WKEY)!==beforeWorkoutStore ||
+            lastId!==beforeLastId || fileHandle!==linked || !el('whereNote').textContent.includes('left unchanged')) return false;
+      }
+      await flushAutosaves(); await writeQueue;
+      const saved=JSON.parse(content);
+      return JSON.stringify(saved.tasks)===beforeItems && JSON.stringify(saved.workouts)===beforeWorkouts;
+    } finally { fileHandle=oldHandle; }
+  `));
+  check("valid workout leap days and legacy timestamp dates remain accepted", await ev(`
+    const backup=parseBackup(JSON.stringify({tasks:[],workouts:[
+      {date:'2000-02-29',value:1},{date:'2024-02-29',value:2},{date:'2026-04-30T12:00:00Z',value:3}
+    ]}));
+    return backup.workouts.map(w=>w.date).join(',')==='2000-02-29,2024-02-29,2026-04-30';
+  `));
   check("invalid existing file stays unlinked and unwritten", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
     const currentHandle={name:'current.json',isSameEntry:async()=>false,createWritable:async()=>({write:async()=>{},close:async()=>{}})};
