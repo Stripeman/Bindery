@@ -55,6 +55,8 @@ On startup, if the remembered file differs from browser data, Bindery leaves the
 
 Rapid edits coalesce into the latest queued autosave; explicit file saves remain ordered separately. Daily repeating-task rollover is normalized before checking whether the remembered file matches browser data.
 
+While a file is linked, **Use existing file…** refuses that same file (including another handle to it) rather than overwriting it before reading. Choose a separate backup to restore. Previously queued autosaves to the linked file still run.
+
 ## Tests
 
 `tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile and Chrome's debugging pipe, so it does not expose a TCP debugging port and your own data isn't touched.

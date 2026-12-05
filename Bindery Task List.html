@@ -440,7 +440,7 @@ let draft = { name: "", value: "", unit: "", date: "", sets: "", reps: "" };
 let rendering = false, focusAfter = null, lastDay = localISO(), fileHandle = null;
 let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null, rangeMenu = false, histShow = 30;
 
-let dataRevision = 0, selectionEpoch = 0, restoreEpoch = 0, commitInProgress = false, commitFocus = null, pendingEditClosures = 0;
+let dataRevision = 0, selectionEpoch = 0, restoreEpoch = 0, commitInProgress = false, commitFocus = null, pendingEditClosures = 0, activeDrag = null;
 const pendingCompletions = new Set();
 function save() {
   dataRevision++;
@@ -574,7 +574,7 @@ async function sameFileEntry(a, b) {
   if (a === b) return true;
   try { if (typeof a.isSameEntry === "function") return await a.isSameEntry(b); } catch (e) {}
   try { if (typeof b.isSameEntry === "function") return await b.isSameEntry(a); } catch (e) {}
-  return false;
+  return null;
 }
 async function clearFileFailures(handle) {
   for (const failedHandle of fileFailures) {
@@ -667,7 +667,7 @@ function operationReady(op) {
     if (op.epoch === selectionEpoch) stamp("Your data or linked file changed; try again.");
     return false;
   }
-  if (editing || pendingEditClosures || pendingCompletions.size || document.querySelector(".row.dragging")) {
+  if (editing || pendingEditClosures || pendingCompletions.size || activeDrag) {
     stamp("Finish the current task action before changing or restoring a data file.");
     return false;
   }
@@ -706,6 +706,7 @@ function parseBackup(text) {
   }
 }
 function restoreBackup(backup) {
+  cancelDrag();
   restoreEpoch++;
   pendingCompletions.clear();
   items = backup.items;
@@ -748,6 +749,15 @@ async function openExisting() {
   }
   if (epoch !== selectionEpoch) return;
   const op = { epoch, revision: dataRevision, handle: fileHandle };
+  if (op.handle) {
+    const same = await sameFileEntry(op.handle, h);
+    if (!operationReady(op)) return;
+    if (same !== false) {
+      stamp(same ? "That file is already linked. Choose a different file to restore." :
+        "Could not verify the selected file is different. Your data and linked file were left unchanged.");
+      return;
+    }
+  }
   if (!await preserveCurrent(op) || !operationReady(op)) return;
   let backup;
   try {
@@ -946,6 +956,7 @@ document.addEventListener("pointerdown", (e) => { if (credit.classList.contains(
 
 /* ---------- render ---------- */
 function render() {
+  cancelDrag();
   rendering = true;
   try { doRender(); } finally { rendering = false; }
   if (tipFor && !document.contains(tipFor)) hideTip();
@@ -1329,7 +1340,7 @@ function applyOrder(ids) {
   save();
 }
 function startDrag(e, grip, row, container) {
-  if (e.button > 0) return;
+  if (e.button > 0 || activeDrag) return;
   e.preventDefault();
   const pid = e.pointerId;
   row.classList.add("dragging");
@@ -1345,16 +1356,25 @@ function startDrag(e, grip, row, container) {
   const end = (ev) => {
     if (ev.pointerId !== pid) return;
     if (ev.type === "pointerup") move(ev);
+    cancelDrag();
+    applyOrder([...container.querySelectorAll(":scope > .row")].map((r) => Number(r.dataset.id)));
+    render();
+  };
+  activeDrag = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", end);
     window.removeEventListener("pointercancel", end);
     row.classList.remove("dragging");
-    applyOrder([...container.querySelectorAll(":scope > .row")].map((r) => Number(r.dataset.id)));
-    render();
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", end);
   window.addEventListener("pointercancel", end);
+}
+function cancelDrag() {
+  if (!activeDrag) return;
+  const cancel = activeDrag;
+  activeDrag = null;
+  cancel();
 }
 function nudge(id, dir) {
   const it = find(id);

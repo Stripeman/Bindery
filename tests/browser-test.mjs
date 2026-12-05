@@ -201,7 +201,7 @@ try {
   `));
   check("invalid existing file stays unlinked and unwritten", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
-    const currentHandle={name:'current.json',createWritable:async()=>({write:async()=>{},close:async()=>{}})};
+    const currentHandle={name:'current.json',isSameEntry:async()=>false,createWritable:async()=>({write:async()=>{},close:async()=>{}})};
     let writes=0;
     const invalidHandle={name:'invalid.json',getFile:async()=>({text:async()=>${JSON.stringify(invalidBackup)}}),createWritable:async()=>{writes++;return {write:async()=>{},close:async()=>{}}}};
     fileHandle=currentHandle;
@@ -497,7 +497,7 @@ try {
   `));
   check("a failed pending write prevents switching linked files", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
-    const previous={name:'previous.json',createWritable:async()=>{throw new Error('write failed')}};
+    const previous={name:'previous.json',isSameEntry:async()=>false,createWritable:async()=>{throw new Error('write failed')}};
     let read=false;
     const candidate={name:'candidate.json',getFile:async()=>{read=true;return {text:async()=>JSON.stringify({tasks:[]})}}};
     fileHandle=previous;
@@ -572,7 +572,7 @@ try {
   check("a completed failed autosave is retried and blocks file switching", await ev(`
     const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
     let attempts=0, read=false;
-    const old={name:'failed.json',createWritable:async()=>{attempts++;throw new Error('failed')}};
+    const old={name:'failed.json',isSameEntry:async()=>false,createWritable:async()=>{attempts++;throw new Error('failed')}};
     const candidate={name:'candidate',getFile:async()=>{read=true;return {text:async()=>JSON.stringify({tasks:[]})}}};
     fileHandle=old; window.showOpenFilePicker=async()=>[candidate];
     try {
@@ -586,7 +586,7 @@ try {
     let release, entered, read=false, content='';
     const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
     let first=true;
-    const old={name:'old',createWritable:async()=>({write:async(s)=>{if(first){first=false;entered();await gate} content=s},close:async()=>{}})};
+    const old={name:'old',isSameEntry:async()=>false,createWritable:async()=>({write:async(s)=>{if(first){first=false;entered();await gate} content=s},close:async()=>{}})};
     const candidate={name:'candidate',getFile:async()=>{read=true;return {text:async()=>JSON.stringify({tasks:[]})}}};
     fileHandle=old; window.showOpenFilePicker=async()=>[candidate];
     try {
@@ -595,6 +595,73 @@ try {
       release(); await opening; await flushAutosaves(); await writeQueue;
       return !read && fileHandle===old && items.some(t=>t.title==='Edit during flush') &&
         JSON.parse(content).tasks.some(t=>t.title==='Edit during flush');
+    } finally { release(); fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; }
+  `));
+  check("reselecting the linked file or a same-entry alias never flushes over its backup", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    await flushAutosaves(); await writeQueue;
+    let content='', writes=0, reads=0;
+    const current={name:'linked',key:'same',isSameEntry:async other=>other.key==='same',
+      getFile:async()=>{reads++;return {text:async()=>content}},
+      createWritable:async()=>{writes++;return {write:async(s)=>{content=s},close:async()=>{}}}};
+    const alias={name:'alias',key:'same',getFile:current.getFile,createWritable:current.createWritable};
+    fileHandle=current;
+    try {
+      for (const [candidate,backup] of [[current,'not JSON'],[alias,JSON.stringify({tasks:[{title:'Different valid backup'}]})]]) {
+        content=backup; const before=JSON.stringify(items);
+        window.showOpenFilePicker=async()=>[candidate];
+        await openExisting();
+        if (content!==backup || writes || reads || fileHandle!==current || JSON.stringify(items)!==before ||
+            !el('whereNote').textContent.includes('already linked')) return false;
+      }
+      return true;
+    } finally { fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; }
+  `));
+  check("failed file identity checks refuse a selection without overwriting it", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    let writes=0, reads=0;
+    const current={name:'linked',isSameEntry:async()=>{throw new Error('identity unavailable')},
+      createWritable:async()=>{writes++;return {write:async()=>{},close:async()=>{}}}};
+    const candidate={name:'unknown',isSameEntry:async()=>{throw new Error('identity unavailable')},
+      getFile:async()=>{reads++;return {text:async()=>JSON.stringify({tasks:[]})}}};
+    fileHandle=current; window.showOpenFilePicker=async()=>[candidate];
+    try {
+      const before=JSON.stringify(items); await openExisting();
+      return writes===0 && reads===0 && fileHandle===current && JSON.stringify(items)===before &&
+        el('whereNote').textContent.includes('Could not verify');
+    } finally { fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; }
+  `));
+  check("a confirmed different file is read and restored after preserving the linked file", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle, oldKeep=keepHandle;
+    await flushAutosaves(); await writeQueue;
+    let oldContent='', newContent=JSON.stringify({tasks:[{id:777,title:'Separate backup'}],workouts:[]}), reads=0;
+    const current={name:'linked',isSameEntry:async()=>false,
+      createWritable:async()=>({write:async(s)=>{oldContent=s},close:async()=>{}})};
+    const candidate={name:'separate',getFile:async()=>{reads++;return {text:async()=>newContent}},
+      createWritable:async()=>({write:async(s)=>{newContent=s},close:async()=>{}})};
+    fileHandle=current; keepHandle=async()=>{}; window.showOpenFilePicker=async()=>[candidate];
+    try {
+      const before=JSON.stringify(items);
+      await openExisting(); await flushAutosaves(); await writeQueue;
+      return reads===1 && fileHandle===candidate && JSON.stringify(JSON.parse(oldContent).tasks)===before &&
+        items.length===1 && items[0].title==='Separate backup' && JSON.parse(newContent).tasks[0].title==='Separate backup';
+    } finally { fileHandle=oldHandle; keepHandle=oldKeep; window.showOpenFilePicker=oldPicker; }
+  `));
+  check("edits during file identity checks cancel the selection before flushing", await ev(`
+    const oldPicker=window.showOpenFilePicker, oldHandle=fileHandle;
+    let release, entered, writes=0, reads=0;
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    const current={name:'linked',isSameEntry:async()=>{entered();await gate;return false},
+      createWritable:async()=>{writes++;return {write:async()=>{},close:async()=>{}}}};
+    const candidate={name:'candidate',getFile:async()=>{reads++;return {text:async()=>JSON.stringify({tasks:[]})}}};
+    fileHandle=current; window.showOpenFilePicker=async()=>[candidate];
+    try {
+      const opening=openExisting(); await started;
+      el('draft').value='Edit during identity check'; el('write').click();
+      release(); await opening;
+      const unchanged=fileHandle===current && reads===0 && writes===0 && items.some(t=>t.title==='Edit during identity check');
+      await flushAutosaves(); await writeQueue;
+      return unchanged && writes===1;
     } finally { release(); fileHandle=oldHandle; window.showOpenFilePicker=oldPicker; }
   `));
   check("linking a new file requires the old file to flush successfully", await ev(`
@@ -851,6 +918,38 @@ try {
     fileHandle=null; keepHandle=async(h)=>{remembered=h}; window.showOpenFilePicker=async()=>[candidate];
     try { await openExisting(); await flushAutosaves(); await writeQueue; return fileHandle===candidate && remembered===candidate && items[0].title==='Valid existing' && JSON.parse(content).tasks[0].title==='Valid existing'; }
     finally { fileHandle=oldHandle; keepHandle=oldKeep; window.showOpenFilePicker=oldPicker; }
+  `));
+  check("redraw cancels a drag before backup restore and stale pointer events cannot corrupt it", await ev(`
+    const oldHandle=fileHandle; fileHandle=null;
+    try {
+      loadJSON(JSON.stringify({tasks:[{id:101,title:'Drag A'},{id:102,title:'Drag B'}],workouts:[]}));
+      const grip=document.querySelector('.row .grip');
+      grip.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:41,button:0}));
+      const started=!!activeDrag;
+      await importBackup({text:async()=>JSON.stringify({tasks:[{id:103,title:'Blocked'}],workouts:[]})});
+      const blocked=items.some(t=>t.title==='Drag A') && !!activeDrag;
+      render();
+      const cancelled=!activeDrag;
+      await importBackup({text:async()=>JSON.stringify({tasks:[{id:101,title:'Restored'}],workouts:[]})});
+      const before=JSON.stringify(items), revision=dataRevision;
+      window.dispatchEvent(new PointerEvent('pointermove',{pointerId:41,clientY:10000}));
+      window.dispatchEvent(new PointerEvent('pointerup',{pointerId:41,clientY:10000}));
+      return started && blocked && cancelled && items.length===1 && items[0].title==='Restored' &&
+        JSON.stringify(items)===before && dataRevision===revision && JSON.parse(localStorage.getItem(KEY))[0].title==='Restored';
+    } finally { cancelDrag(); fileHandle=oldHandle; }
+  `));
+  check("backup restoration cancels an active drag and its stale cancellation callback", await ev(`
+    const oldHandle=fileHandle; fileHandle=null;
+    try {
+      loadJSON(JSON.stringify({tasks:[{id:201,title:'Before drag'},{id:202,title:'Other'}],workouts:[]}));
+      document.querySelector('.row .grip').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,pointerId:42,button:0}));
+      const started=!!activeDrag;
+      loadJSON(JSON.stringify({tasks:[{id:203,title:'After restore'}],workouts:[]}));
+      const before=JSON.stringify(items), revision=dataRevision;
+      window.dispatchEvent(new PointerEvent('pointercancel',{pointerId:42}));
+      return started && !activeDrag && items.length===1 && items[0].title==='After restore' &&
+        JSON.stringify(items)===before && dataRevision===revision;
+    } finally { cancelDrag(); fileHandle=oldHandle; }
   `));
   check("completion callbacks and captured undo actions are invalidated by restore", await ev(`
     fileHandle=null;
