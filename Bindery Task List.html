@@ -327,6 +327,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 </div>
 <input type="file" id="picker" accept="application/json,.json" hidden>
 <div class="storage-warning" id="storageWarning" role="alert" hidden></div>
+<div class="storage-warning" id="fileWarning" role="alert" hidden></div>
 <div class="head">
 <div><h1 id="viewTitle">Today</h1><div class="date mono" id="dateLabel"></div></div>
 <div class="seg mono" role="tablist"><button id="tabToday" role="tab" aria-selected="true">Today 00</button><button id="tabProgress" role="tab" aria-selected="false">Progress</button></div>
@@ -438,12 +439,12 @@ let draft = { name: "", value: "", unit: "", date: "", sets: "", reps: "" };
 let rendering = false, focusAfter = null, lastDay = localISO(), fileHandle = null;
 let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null, rangeMenu = false, histShow = 30;
 
-let fileTimer = null, dataRevision = 0;
+let dataRevision = 0, selectionEpoch = 0, restoreEpoch = 0;
 function save() {
   dataRevision++;
   const itemsSaved = writeLS(KEY, items);
   const workoutsSaved = writeLS(WKEY, workouts);
-  if (fileHandle) { clearTimeout(fileTimer); fileTimer = setTimeout(() => { fileTimer = null; writeLinkedFile(); }, 250); }
+  if (fileHandle) writeLinkedFile();
   return itemsSaved && workoutsSaved;
 }
 
@@ -538,39 +539,96 @@ function idb() {
     r.onerror = () => rej(r.error);
   });
 }
-async function keepHandle(h) { try { const db = await idb(); db.transaction("h", "readwrite").objectStore("h").put(h, "file"); } catch (e) {} }
+let handleQueue = Promise.resolve(), handleFailure = false;
+function keepHandle(h) {
+  const task = handleQueue.then(async () => {
+    try {
+      const db = await idb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("h", "readwrite");
+        tx.objectStore("h").put(h, "file");
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+      handleFailure = false;
+    } catch (e) { handleFailure = true; }
+    updateFileWarning();
+  });
+  handleQueue = task;
+  return task;
+}
 async function recallHandle() {
   try { const db = await idb(); return await new Promise((res) => { const q = db.transaction("h").objectStore("h").get("file"); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (e) { return null; }
 }
 
-/* Writes never overlap; each write captures its target and data before yielding. */
-let writePromise = null, writeAgain = false;
-function writeLinkedFile() {
-  if (!fileHandle) return Promise.resolve(true);
-  if (writePromise) { writeAgain = true; return writePromise; }
-  let handle = fileHandle, text = payload();
-  writeAgain = false;
-  writePromise = Promise.resolve().then(async () => {
+/* Every queued write owns its file and serialized snapshot. */
+let writeQueue = Promise.resolve();
+const fileFailures = new Set();
+function writeLinkedFile(handle = fileHandle, text = payload(), stillValid = null) {
+  if (!handle) return Promise.resolve(true);
+  const task = writeQueue.then(async () => {
+    let writable;
     try {
-      do {
-        const w = await handle.createWritable();
-        await w.write(text);
-        await w.close();
-        if (handle === fileHandle) stamp("Saved to " + handle.name + " at " + new Date().toLocaleTimeString());
-        if (!writeAgain || !fileHandle) break;
-        writeAgain = false;
-        handle = fileHandle; text = payload();
-      } while (true);
+      if (stillValid && !stillValid()) return false;
+      writable = await handle.createWritable();
+      if (stillValid && !stillValid()) { await writable.abort(); return false; }
+      await writable.write(text);
+      if (stillValid && !stillValid()) { await writable.abort(); return false; }
+      await writable.close();
+      fileFailures.delete(handle);
+      updateFileWarning();
+      if (handle === fileHandle) stamp("Saved to " + handle.name + " at " + new Date().toLocaleTimeString());
       return true;
     } catch (e) {
-      stamp("Could not write to the linked file. Save a backup copy to protect your changes.");
+      if (writable && typeof writable.abort === "function") {
+        try { await writable.abort(); } catch (abortError) { /* The write is already reported as failed. */ }
+      }
+      fileFailures.add(handle);
+      updateFileWarning();
       return false;
-    } finally { writePromise = null; }
+    }
   });
-  return writePromise;
+  writeQueue = task;
+  return task;
+}
+function updateFileWarning() {
+  const warning = el("fileWarning");
+  warning.hidden = fileFailures.size === 0 && !handleFailure;
+  warning.textContent = (fileFailures.size ? "Could not write to a data file. Save a backup copy to protect your changes. " : "") +
+    (handleFailure ? "Could not remember the linked file; reconnect it next time." : "");
 }
 function stamp(msg) { const w = el("whereNote"); if (w) w.textContent = msg; }
 
+function currentOperation(op) {
+  return op.epoch === selectionEpoch && op.revision === dataRevision && op.handle === fileHandle;
+}
+function beginOperation() {
+  return { epoch: ++selectionEpoch, revision: dataRevision, handle: fileHandle };
+}
+function operationReady(op) {
+  if (!currentOperation(op)) {
+    if (op.epoch === selectionEpoch) stamp("Your data or linked file changed; try again.");
+    return false;
+  }
+  if (editing) {
+    stamp("Finish editing before changing or restoring a data file.");
+    return false;
+  }
+  return true;
+}
+async function preserveCurrent(op, requireBrowser = true) {
+  if (!operationReady(op)) return false;
+  if (op.handle) {
+    if (!await writeLinkedFile(op.handle, payload())) return false;
+  } else if (requireBrowser) {
+    const tasksSaved = writeLS(KEY, items), workoutsSaved = writeLS(WKEY, workouts);
+    if (!tasksSaved || !workoutsSaved) {
+      stamp("Could not preserve your current data. Save a backup copy before restoring.");
+      return false;
+    }
+  }
+  return operationReady(op);
+}
 function parseBackup(text) {
   const data = JSON.parse(text);
   if (!data || typeof data !== "object") throw new Error("bad file");
@@ -591,6 +649,7 @@ function parseBackup(text) {
   }
 }
 function restoreBackup(backup) {
+  restoreEpoch++;
   items = backup.items;
   workouts = backup.workouts;
   editing = null; tray = null; logPrompt = null;
@@ -602,36 +661,50 @@ function restoreBackup(backup) {
 }
 
 async function linkFile() {
+  const epoch = ++selectionEpoch;
+  let h;
   try {
-    fileHandle = await window.showSaveFilePicker({ suggestedName: "bindery-tasks.json", types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
-    await keepHandle(fileHandle);
-    await writeLinkedFile();
-  } catch (e) {}
+    h = await window.showSaveFilePicker({ suggestedName: "bindery-tasks.json", types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
+  } catch (e) {
+    if (e.name !== "AbortError" && epoch === selectionEpoch) stamp("Could not select a data file.");
+    return;
+  }
+  if (epoch !== selectionEpoch) return;
+  const op = { epoch, revision: dataRevision, handle: fileHandle };
+  if (!await preserveCurrent(op, false) || !operationReady(op)) return;
+  const written = await writeLinkedFile(h, payload(), () => currentOperation(op) && !editing);
+  if (!operationReady(op) || !written) return;
+  fileHandle = h;
+  keepHandle(h);
+  stamp("Linked to " + h.name + ".");
 }
 async function openExisting() {
-  let h, backup;
+  const epoch = ++selectionEpoch;
+  let h;
   try {
     [h] = await window.showOpenFilePicker({ types: [{ description: "Bindery data", accept: { "application/json": [".json"] } }] });
-    if (fileTimer || writePromise) {
-      clearTimeout(fileTimer); fileTimer = null;
-      if (!await writeLinkedFile()) return;
-    }
-    const revision = dataRevision;
+  } catch (e) {
+    if (e.name !== "AbortError" && epoch === selectionEpoch) stamp("That file could not be read; your data and linked file were left unchanged.");
+    return;
+  }
+  if (epoch !== selectionEpoch) return;
+  const op = { epoch, revision: dataRevision, handle: fileHandle };
+  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  let backup;
+  try {
     const text = await (await h.getFile()).text();
-    if (dataRevision !== revision) {
-      stamp("Your data changed while opening the file; try again.");
-      return;
-    }
+    if (!operationReady(op)) return;
     backup = parseBackup(text);
   } catch (e) {
-    if (e.name !== "AbortError") stamp("That file could not be read; your data and linked file were left unchanged.");
+    if (epoch === selectionEpoch) stamp("That file could not be read; your data and linked file were left unchanged.");
     return;
   }
   fileHandle = h;
   restoreBackup(backup);
-  await keepHandle(h);
+  keepHandle(h);
 }
 function loadJSON(text) {
+  selectionEpoch++;
   let backup;
   try {
     backup = parseBackup(text);
@@ -641,6 +714,20 @@ function loadJSON(text) {
   }
   restoreBackup(backup);
   return true;
+}
+async function importBackup(file) {
+  const op = beginOperation();
+  if (!await preserveCurrent(op) || !operationReady(op)) return;
+  let backup;
+  try {
+    const text = await file.text();
+    if (!operationReady(op)) return;
+    backup = parseBackup(text);
+  } catch (e) {
+    if (op.epoch === selectionEpoch) stamp("That file could not be read; your data was left unchanged.");
+    return;
+  }
+  restoreBackup(backup);
 }
 function exportCopy() {
   const a = document.createElement("a");
@@ -657,39 +744,43 @@ async function bootData() {
     el("panelNote").textContent = "This browser can't write files directly, so tasks live in this browser. Save a backup copy into the folder beside this page, and restore it whenever you need.";
     return;
   }
-  const revision = dataRevision;
-  const h = await recallHandle();
-  if (!h) return stamp("No data file linked yet — tasks are kept in this browser only.");
-  const perm = await h.queryPermission({ mode: "readwrite" });
-  if (perm !== "granted") {
-    stamp("Data file " + h.name + " is linked — open the cog and press “Use existing file…” to reconnect it.");
-    return;
-  }
-  let backup;
+  const op = beginOperation();
   try {
-    const text = await (await h.getFile()).text();
-    if (!text.trim()) throw new Error("empty file");
-    if (dataRevision !== revision) {
-      stamp("Your data changed while reconnecting the file; use “Use existing file…” to reconnect.");
+    const h = await recallHandle();
+    if (!currentOperation(op)) return;
+    if (!h) return stamp("No data file linked yet — tasks are kept in this browser only.");
+    const perm = await h.queryPermission({ mode: "readwrite" });
+    if (!currentOperation(op)) return;
+    if (perm !== "granted") {
+      stamp("Data file " + h.name + " is linked — open the cog and press “Use existing file…” to reconnect it.");
       return;
     }
-    backup = parseBackup(text);
+    const text = await (await h.getFile()).text();
+    if (!text.trim()) throw new Error("empty file");
+    if (!operationReady(op)) return;
+    const previousLastId = lastId, backup = parseBackup(text);
+    if ((readLS(KEY) !== null || readLS(WKEY) !== null) &&
+        (JSON.stringify(backup.items) !== JSON.stringify(items) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts))) {
+      lastId = previousLastId;
+      stamp("Browser data differs from the linked file. Use “Use existing file…” to reconnect, or save a backup copy.");
+      return;
+    }
+    fileHandle = h;
+    restoreBackup(backup);
+    stamp("Linked to " + h.name + ".");
   } catch (e) {
-    stamp("That data file could not be read; it was not linked and your data was left unchanged.");
-    return;
+    if (op.epoch === selectionEpoch) stamp("That data file could not be read; it was not linked and your data was left unchanged.");
   }
-  fileHandle = h;
-  restoreBackup(backup);
-  stamp("Linked to " + h.name + ".");
 }
 
 /* ---------- toast ---------- */
 let toastTimer = null;
 function toast(msg, label, fn) {
   const t = el("toast"), b = el("toastAct");
+  const epoch = restoreEpoch;
   clearTimeout(toastTimer);
   el("toastMsg").textContent = msg;
-  if (fn) { b.hidden = false; b.textContent = label; b.onclick = () => { hideToast(); fn(); }; } else b.hidden = true;
+  if (fn) { b.hidden = false; b.textContent = label; b.onclick = () => { if (epoch === restoreEpoch) { hideToast(); fn(); } }; } else b.hidden = true;
   t.hidden = false;
   t.classList.remove("show"); void t.offsetWidth; t.classList.add("show");
   toastTimer = setTimeout(hideToast, 5000);
@@ -1044,11 +1135,12 @@ function taskRow(item, container, showDate) {
 
 /* edit mode: title + date picker. Closes when focus leaves the box, on Enter, or Done; Escape cancels. */
 function editBox(item) {
+  const epoch = restoreEpoch;
   const box = mk("div", "editbox");
   const inp = mk("input", "edit");
   inp.value = editing.text != null ? editing.text : item.title;
   inp.setAttribute("aria-label", "Task title");
-  inp.oninput = () => { if (editing) editing.text = inp.value; };
+  inp.oninput = () => { if (editing) { editing.text = inp.value; dataRevision++; } };
   const row = mk("div", "edit-date");
   const di = mk("input", "field w-date");
   di.type = "date"; di.value = item.date || ""; di.setAttribute("aria-label", "Date");
@@ -1059,7 +1151,7 @@ function editBox(item) {
   const ok = keep(mk("button", "btn")); ok.textContent = "Done";
   let closed = false;
   const finish = (save1) => {
-    if (closed) return;
+    if (closed || epoch !== restoreEpoch || !items.includes(item)) return;
     closed = true;
     const v = inp.value.trim();
     if (save1 && v && v !== item.title) item.title = v;
@@ -1079,13 +1171,14 @@ function editBox(item) {
   return box;
 }
 function noteEditor(item) {
+  const epoch = restoreEpoch;
   const ta = mk("textarea");
   ta.rows = 2; ta.value = item.note || ""; ta.placeholder = "Add a note…";
   ta.setAttribute("aria-label", "Note");
   ta.oninput = () => { item.note = ta.value; save(); };
   ta.onkeydown = (e) => { if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) ta.blur(); };
   ta.onblur = () => {
-    if (rendering) return;
+    if (rendering || epoch !== restoreEpoch || !items.includes(item)) return;
     const trimmed = item.note.trim();
     if (trimmed !== item.note) { item.note = trimmed; save(); }
     if (editing && editing.id === item.id) editing = null;
@@ -1120,10 +1213,11 @@ function find(id) { return items.find((i) => i.id === id); }
 function complete(id, row) {
   const it = find(id);
   if (!it || row.classList.contains("leaving")) return;
+  const epoch = restoreEpoch;
   row.classList.add("done", "leaving");
   row.querySelector(".box").setAttribute("aria-checked", "true");
   setTimeout(() => {
-    if (it.done) return;
+    if (epoch !== restoreEpoch || !items.includes(it) || it.done) return;
     it.done = true; it.doneAt = localISO();
     if (editing && editing.id === id) editing = null;
     tray = null;
@@ -1676,14 +1770,12 @@ document.querySelectorAll("#themeSeg button").forEach((b) => (b.onclick = () => 
 el("linkFile").onclick = linkFile;
 el("openFile").onclick = openExisting;
 el("exportFile").onclick = exportCopy;
-el("importFile").onclick = () => el("picker").click();
+el("importFile").onclick = () => { selectionEpoch++; el("picker").click(); };
 el("picker").onchange = async (e) => {
   const f = e.target.files[0];
   e.target.value = "";
   if (!f) return;
-  let text;
-  try { text = await f.text(); } catch (e) { stamp("That file could not be read; your data was left unchanged."); return; }
-  loadJSON(text);
+  await importBackup(f);
 };
 
 /* re-draw the chart when the width changes (not on height-only changes, e.g. a phone keyboard opening) */
