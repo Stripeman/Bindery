@@ -444,7 +444,7 @@ let draft = { name: "", value: "", unit: "", date: "", sets: "", reps: "" };
 let rendering = false, focusAfter = null, lastDay = localISO(), fileHandle = null;
 let viewDay = localISO(), calOpen = false, calMonth = null, exEdit = null, rangeMenu = false, histShow = 30;
 
-let dataRevision = 0, selectionEpoch = 0, restoreEpoch = 0, commitInProgress = false, commitFocus = null, pendingEditClosures = 0, activeDrag = null;
+let dataRevision = 0, selectionEpoch = 0, restoreEpoch = 0, commitInProgress = false, commitFocus = null, pendingEditClosures = 0, activeDrag = null, startupOperation = null;
 const pendingCompletions = new Set();
 function save() {
   dataRevision++;
@@ -855,6 +855,7 @@ async function bootData() {
     return;
   }
   const op = beginOperation();
+  startupOperation = op;
   try {
     const h = await recallHandle();
     if (!currentOperation(op)) return;
@@ -868,18 +869,23 @@ async function bootData() {
     const text = await (await h.getFile()).text();
     if (!text.trim()) throw new Error("empty file");
     if (!operationReady(op)) return;
-    const backup = parseBackup(text);
-    rolloverTasks(backup.items);
+    const backup = parseBackup(text), today = localISO();
+    const browserTasks = items.map((item) => ({ ...item }));
+    rolloverTasks(backup.items, today);
+    rolloverTasks(browserTasks, today);
     if ((readLS(KEY) !== null || readLS(WKEY) !== null) &&
-        (JSON.stringify(backup.items) !== JSON.stringify(items) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts))) {
+        (JSON.stringify(backup.items) !== JSON.stringify(browserTasks) || JSON.stringify(backup.workouts) !== JSON.stringify(workouts))) {
       stamp("Browser data differs from the linked file. Use “Use existing file…” to reconnect, or save a backup copy.");
       return;
     }
     fileHandle = h;
     restoreBackup(backup);
+    dayTick();
     stamp("Linked to " + h.name + ".");
   } catch (e) {
     if (op.epoch === selectionEpoch) stamp("That data file could not be read; it was not linked and your data was left unchanged.");
+  } finally {
+    if (startupOperation === op) startupOperation = null;
   }
 }
 
@@ -1918,7 +1924,12 @@ function dayTick() {
   if (d === lastDay) return;
   if (viewDay === lastDay) viewDay = d;
   lastDay = d;
-  if (rollover()) save();
+  const startup = startupOperation && currentOperation(startupOperation) ? startupOperation : null;
+  if (rollover()) {
+    save();
+    /* A rollover alone must not invalidate an otherwise current startup read. */
+    if (startup) startup.revision = dataRevision;
+  }
   if (!editing) render();
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) dayTick(); });

@@ -53,7 +53,7 @@ Backups with invalid task or workout entries are rejected without changing your 
 
 On startup, if the remembered file differs from browser data, Bindery leaves the browser data unchanged and asks you to reconnect the file explicitly. Linked-file writes are queued, but cannot finish after the page is closed. Linked files are not synchronized with other tabs or external editors; avoid editing them elsewhere while Bindery is open.
 
-Rapid edits coalesce into the latest pending autosave even while a file write is slow; an active write is allowed to finish, and explicit file saves remain ordered separately. Daily repeating-task rollover is normalized before checking whether the remembered file matches browser data.
+Rapid edits coalesce into the latest pending autosave even while a file write is slow; an active write is allowed to finish, and explicit file saves remain ordered separately. Daily repeating-task rollover is normalized to the same date for browser and file data before checking whether the remembered file matches.
 
 While a file is linked, **Use existing file…** refuses that same file (including another handle to it) rather than overwriting it before reading. Choose a separate backup to restore. Previously queued autosaves to the linked file still run.
 

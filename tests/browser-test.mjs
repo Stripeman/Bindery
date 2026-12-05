@@ -1155,6 +1155,97 @@ try {
         el('whereNote').textContent.includes('Linked to rolled');
     } finally { items=oldItems; workouts=oldWorkouts; fileHandle=oldHandle; recallHandle=oldRecall; }
   `));
+  check("startup crossing midnight reconnects matching data and autosaves later edits", await ev(`
+    const oldRecall=recallHandle, oldHandle=fileHandle, oldItems=items, oldWorkouts=workouts, OldDate=Date;
+    const taskStore=localStorage.getItem(KEY), workoutStore=localStorage.getItem(WKEY), oldLastDay=lastDay, oldViewDay=viewDay;
+    await flushAutosaves(); await writeQueue;
+    let clock=new OldDate(2026,11,5,23,59,59).getTime(), release, entered, content='';
+    const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+    Date=class extends OldDate {
+      constructor(...args){super(...(args.length?args:[clock]))}
+      static now(){return clock}
+    };
+    const raw={id:123,title:'Midnight daily',done:true,doneAt:'2026-12-05',repeat:[0,1,2,3,4,5,6]};
+    const handle={name:'midnight',queryPermission:async()=> 'granted',
+      getFile:async()=>({text:async()=>{entered();await gate;return JSON.stringify({tasks:[raw],workouts:[]})}}),
+      createWritable:async()=>({write:async(s)=>{content=s},close:async()=>{}})};
+    try {
+      items=cleanTasks([raw]); workouts=[]; lastDay='2026-12-05'; viewDay=lastDay;
+      rollover(); writeLS(KEY,items); writeLS(WKEY,workouts);
+      fileHandle=null; recallHandle=async()=>handle;
+      const boot=bootData(); await started;
+      clock=new OldDate(2026,11,6,0,0,1).getTime();
+      release(); await boot;
+      const linked=fileHandle===handle && !items[0].done;
+      el('draft').value='After midnight reconnect'; el('write').click();
+      await flushAutosaves(); await writeQueue;
+      return linked && JSON.parse(content).tasks.some(t=>t.title==='After midnight reconnect');
+    } finally {
+      release(); await flushAutosaves(); await writeQueue;
+      Date=OldDate; fileHandle=oldHandle; recallHandle=oldRecall; items=oldItems; workouts=oldWorkouts;
+      lastDay=oldLastDay; viewDay=oldViewDay;
+      if(taskStore===null)localStorage.removeItem(KEY);else localStorage.setItem(KEY,taskStore);
+      if(workoutStore===null)localStorage.removeItem(WKEY);else localStorage.setItem(WKEY,workoutStore);
+      render();
+    }
+  `));
+  await ev(`
+    window.midnightStartupCase=async(mode)=>{
+      const oldRecall=recallHandle, oldHandle=fileHandle, oldItems=items, oldWorkouts=workouts, OldDate=Date;
+      const taskStore=localStorage.getItem(KEY), workoutStore=localStorage.getItem(WKEY), oldLastDay=lastDay, oldViewDay=viewDay;
+      await flushAutosaves(); await writeQueue;
+      const after=mode==='after';
+      let clock=new OldDate(2026,11,after?6:5,after?0:23,after?0:59,after?1:59).getTime(), release, entered, content='', writes=0;
+      const gate=new Promise(r=>release=r), started=new Promise(r=>entered=r);
+      Date=class extends OldDate {
+        constructor(...args){super(...(args.length?args:[clock]))}
+        static now(){return clock}
+      };
+      const raw={id:123,title:'Midnight task',done:true,doneAt:after?'2026-12-05':mode==='before'?'2026-12-04':'2026-12-05',repeat:[0,1,2,3,4,5,6]};
+      const candidate={...raw,title:mode==='divergent'?'Different backup':raw.title};
+      const handle={name:'midnight',queryPermission:async()=> 'granted',
+        getFile:async()=>({text:async()=>{entered();await gate;return JSON.stringify({tasks:[candidate],workouts:[]})}}),
+        createWritable:async()=>({write:async(s)=>{writes++;content=s},close:async()=>{}})};
+      try {
+        items=cleanTasks([raw]); workouts=[]; lastDay=after?'2026-12-06':'2026-12-05'; viewDay=lastDay;
+        rollover(); writeLS(KEY,items); writeLS(WKEY,workouts);
+        fileHandle=null; recallHandle=async()=>handle;
+        const boot=bootData(); await started;
+        if(mode==='tick' || mode==='divergent' || mode==='edit' || mode==='edit-after') {
+          clock=new OldDate(2026,11,6,0,0,1).getTime();
+          if(mode==='edit') { el('draft').value='Concurrent edit'; el('write').click(); }
+          dayTick();
+          if(mode==='edit-after') { el('draft').value='Concurrent edit'; el('write').click(); }
+        }
+        release(); await boot;
+        if(mode==='divergent' || mode==='edit' || mode==='edit-after') {
+          await flushAutosaves(); await writeQueue;
+          return fileHandle===null && writes===0 && items.some(t=>t.title==='Midnight task') &&
+            (mode==='divergent' ? el('whereNote').textContent.includes('differs') : items.some(t=>t.title==='Concurrent edit'));
+        }
+        const linked=fileHandle===handle && !items[0].done && items[0].doneAt===null &&
+          lastDay===(after || mode==='tick'?'2026-12-06':'2026-12-05');
+        el('draft').value='Autosave after '+mode; el('write').click();
+        await flushAutosaves(); await writeQueue;
+        return linked && JSON.parse(content).tasks.some(t=>t.title==='Autosave after '+mode);
+      } finally {
+        release(); await flushAutosaves(); await writeQueue;
+        Date=OldDate; fileHandle=oldHandle; recallHandle=oldRecall; items=oldItems; workouts=oldWorkouts;
+        lastDay=oldLastDay; viewDay=oldViewDay;
+        if(taskStore===null)localStorage.removeItem(KEY);else localStorage.setItem(KEY,taskStore);
+        if(workoutStore===null)localStorage.removeItem(WKEY);else localStorage.setItem(WKEY,workoutStore);
+        render();
+      }
+    };
+    return 1;
+  `);
+  check("startup before midnight reconnects normalized matching data and autosaves", await ev(`return await window.midnightStartupCase('before')`));
+  check("startup after midnight reconnects normalized matching data and autosaves", await ev(`return await window.midnightStartupCase('after')`));
+  check("a midnight rollover tick during file read still reconnects and autosaves", await ev(`return await window.midnightStartupCase('tick')`));
+  check("genuinely divergent backup remains unlinked during midnight rollover", await ev(`return await window.midnightStartupCase('divergent')`));
+  check("an edit before a midnight rollover tick still cancels startup reconnection", await ev(`return await window.midnightStartupCase('edit')`));
+  check("an edit after a midnight rollover tick still cancels startup reconnection", await ev(`return await window.midnightStartupCase('edit-after')`));
+  await ev(`delete window.midnightStartupCase; return 1`);
   check("a valid existing file is restored, linked and saved", await ev(`
     const oldPicker=window.showOpenFilePicker, oldKeep=keepHandle, oldHandle=fileHandle;
     let content='', remembered=null;
