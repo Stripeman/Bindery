@@ -57,6 +57,14 @@ Rapid edits coalesce into the latest pending autosave even while a file write is
 
 While a file is linked, **Use existing file…** refuses that same file (including another handle to it) rather than overwriting it before reading. Choose a separate backup to restore. Previously queued autosaves to the linked file still run.
 
+## Project history and security
+
+- [Changelog](CHANGELOG.md): unreleased changes and release-history policy.
+- [Security policy](SECURITY.md): dependency requirements, vulnerability reporting, required checks, and known limitations.
+- [Remediation history](docs/REMEDIATION-HISTORY.md): security alerts, review findings, dispositions, evidence, and regression-test progression.
+
+Pull requests that change functionality, enhancements, fixes, or security behavior must include an appropriately categorized `CHANGELOG.md` entry under **Unreleased**. Do not add project history or security documentation to the application HTML.
+
 ## Tests
 
 `tests/browser-test.mjs` drives headless Google Chrome through the app and checks each feature, in light and dark mode and at desktop and phone sizes. It uses a throwaway browser profile and Chrome's debugging pipe, so it does not expose a TCP debugging port and your own data isn't touched.
