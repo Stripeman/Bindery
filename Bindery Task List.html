@@ -1546,11 +1546,15 @@ function addWorkout(e) {
     stamp("Enter a finite workout value and a valid date.");
     return false;
   }
+  if (!validCount(e.sets) || !validCount(e.reps)) {
+    stamp("Enter whole, nonnegative sets and reps within the safe integer range, or leave them blank.");
+    return false;
+  }
   const name = canonical(String(e.name).trim() || "Session");
   const prior = workouts.filter((w) => w.name === name);
   const best = prior.length ? Math.max(...prior.map((w) => w.value)) : null;
   const w = { id: uid(), date: e.date, name, value: num(e.value), unit: String(e.unit || "").trim() };
-  const s = parseInt(e.sets, 10), r = parseInt(e.reps, 10);
+  const s = Number(e.sets), r = Number(e.reps);
   if (s > 0) w.sets = s;
   if (r > 0) w.reps = r;
   workouts.push(w);
@@ -1595,7 +1599,7 @@ function promptCard() {
   const go = () => {
     const v = parseFloat(p.value);
     if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
-    addWorkout({ name: p.name, value: v, unit: p.unit, date: localISO(), sets: p.sets, reps: p.reps });
+    if (!addWorkout({ name: p.name, value: v, unit: p.unit, date: localISO(), sets: p.sets, reps: p.reps })) return;
     logPrompt = null; render();
   };
   st.inp.onkeydown = unit.onkeydown = (e) => { if (e.key === "Enter") go(); };
@@ -1814,7 +1818,9 @@ function renderProgress(list) {
   const doLog = () => {
     const v = parseFloat(draft.value);
     if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return st.inp.focus(); }
-    addWorkout({ name: draft.name.trim() || series || "Session", value: v, unit: draft.unit, date: draft.date || today, sets: ui.sets ? draft.sets : "", reps: ui.sets ? draft.reps : "" });
+    const badCount = [setsIn, repsIn].find((input) => input && (input.validity.badInput || !validCount(input.value)));
+    if (badCount) { stamp("Enter whole, nonnegative sets and reps within the safe integer range, or leave them blank."); return badCount.focus(); }
+    if (!addWorkout({ name: draft.name.trim() || series || "Session", value: v, unit: draft.unit, date: draft.date || today, sets: ui.sets ? draft.sets : "", reps: ui.sets ? draft.reps : "" })) return;
     draft.name = series;
     selPoint = null;
     render();
@@ -1910,8 +1916,10 @@ function sessionEditor(w) {
     const v = parseFloat(value.value);
     if (!validWorkoutValue(v)) { stamp("Enter a finite workout value."); return value.focus(); }
     if (!isISO(date.value)) return date.focus();
+    const badCount = [sets, reps].find((input) => input.validity.badInput || !validCount(input.value));
+    if (badCount) { stamp("Enter whole, nonnegative sets and reps within the safe integer range, or leave them blank."); return badCount.focus(); }
+    const s = Number(sets.value), r = Number(reps.value);
     w.name = canonical(name.value.trim() || w.name); w.date = date.value; w.value = num(v); w.unit = unit.value.trim();
-    const s = parseInt(sets.value, 10), r = parseInt(reps.value, 10);
     if (s > 0) w.sets = s; else delete w.sets;
     if (r > 0) w.reps = r; else delete w.reps;
     series = w.name; editing = null; selPoint = null; save(); render();

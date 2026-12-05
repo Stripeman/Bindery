@@ -37,6 +37,7 @@ No semantic-versioned releases or version tags exist in the repository history a
 - Protect invalid pre-existing browser data from being silently overwritten and allow its original contents to be exported.
 - Reject malformed legacy timestamp suffixes and protect malformed, non-array or unreadable browser storage; retain raw values in a separate forensic export.
 - Validate known task and workout fields before normalization; reject malformed backups and protect original browser data from silent field loss.
+- Validate workout sets and repetitions before creating or editing sessions; reject malformed or unsafe counts without changing saved data (AI scan alert #12 candidate).
 
 ### Security
 

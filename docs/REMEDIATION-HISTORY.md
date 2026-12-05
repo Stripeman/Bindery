@@ -80,3 +80,10 @@ These are historical results from the cited revisions; rerun the documented chec
 - All 217 previous regression checks retained.
 - All 6 additional R3 regression checks passed.
 - Scanner and PR review verification pending.
+
+### Post-merge scan and alert #12
+
+- Main baseline `87466e2`: the subsequent AI scan showed 10 closed alerts, including #9–#11, and one new low-severity CWE-20 alert (#12) at the workout creation count conversion.
+- Candidate remediation: reuse the existing safe integer count validator before workout creation and editing; reject malformed input before mutation or ID allocation, and retain the draft/editor on failure. Blank and zero counts remain optional.
+- Four regression checks added for direct creation, form entry, atomic editing and valid count backup round trips. Local execution and scanner confirmation pending.
+- The full alert narrative was not supplied; the candidate targets the reported line and equivalent edit path.
